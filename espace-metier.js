@@ -369,8 +369,11 @@ function renewalInfo(r){return window.SigmaCRRenewal?.info(r,state.crPublication
 function renderMailDraft(result,draft){
  result.replaceChildren();
  const a=node('a','btn cr-mail-open','Ouvrir dans Outlook / messagerie');a.href=draft.href;
+ const link=node('a','cr-mail-consultation-link','Accéder à mon espace de consultation');link.href=window.SigmaCRCourriels.LINK;link.target='_blank';link.rel='noopener noreferrer';
+ const linkRow=node('div','cr-mail-link-row');linkRow.append(node('span',null,'Lien de consultation : '),link);
  result.append(a,node('p','hint','Aucun envoi automatique. Vérifiez le destinataire dans votre messagerie avant envoi. Si l’ouverture est bloquée, copiez les champs ci-dessous.'));
  for(const [name,value] of [['Destinataire',draft.email],['Objet',draft.subject],['Message',draft.body]]){const l=node('label','cr-mail-field',name),field=node(name==='Message'?'textarea':'input');field.value=value;field.readOnly=true;if(name==='Message')field.rows=12;l.append(field);const copy=node('button','btn btn-light','Copier');copy.type='button';copy.setAttribute('aria-label','Copier : '+name);copy.addEventListener('click',async()=>{field.focus();field.select();try{await navigator.clipboard.writeText(value);copy.textContent='Copié';}catch{copy.textContent='Sélectionné — Ctrl+C';}});const row=node('div','cr-mail-row');row.append(l,copy);result.append(row);}
+ result.append(linkRow);
 }
 function publicationMailDialog(draft,error){
  const dialog=node('dialog','cr-mail cr-publication-mail');dialog.setAttribute('aria-label','Transmission du compte rendu — courriel');

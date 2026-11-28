@@ -138,3 +138,6 @@
 
 /* V2.9.3.1.2.2 — continuité publication / notification */
 .cr-publication-mail{box-sizing:border-box;width:min(760px,94vw);max-height:90vh;overflow:auto;border:1px solid #cbdbea;border-radius:14px;padding:24px;color:var(--ink);background:white}.cr-publication-mail::backdrop{background:#142f4788}.cr-publication-mail h2{font-size:21px;margin:0 0 12px}.cr-publication-mail h3{font-size:16px;margin:18px 0 0}.cr-mail-success{background:#eef7f0;border:1px solid #c0dfca;color:#226039;border-radius:8px;padding:10px 12px}.cr-publication-mail>button{margin-top:16px}.cr-publication-mail .cr-mail-field{margin:0}.cr-publication-mail .cr-mail-result{border-top:0;margin-top:0}.cr-publication-mail .cr-mail-open{justify-self:start}@media(max-width:540px){.cr-publication-mail{padding:14px}}
+
+/* Lien de consultation cliquable dans les deux aperçus de courriel. */
+.cr-mail-link-row{padding:10px 12px;border:1px solid #cbdbea;border-radius:7px;background:#f8fafc;font-size:13px;overflow-wrap:anywhere}.cr-mail-consultation-link{color:#174f7c;text-decoration:underline;font-weight:600}.cr-mail-consultation-link:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
