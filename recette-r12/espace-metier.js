@@ -1123,38 +1123,79 @@ function shareIdentity(){
  const emails=[...new Set((rc.length?rc:state.habilitations.filter(h=>h.Role==='EC')).map(h=>h.Email).filter(validEmail))];
  return emails.length===1?emails[0]:'';
 }
+// R12.21 : le partage explicite avec un RC est distinct de son accès automatique.
+// Le marqueur d'activation provient de Grist ; en son absence, refus par défaut.
+function shareCell(d){return (state.cellules||[]).find(x=>Number(x.id)===Number(d?.Cellule));}
+function shareRecipientIsRC(d,email){return shareEmails(shareCell(d)?.RC_Emails_ACL).includes(email);}
 function shareCandidates(d){
- if(!manageDossier(d)||!d||ui.techOwner||d.EC_Habilite_ACL!==true||!authorizedEcCells()?.some(c=>Number(c.id)===Number(d.Cellule)))return null;
- const c=(state.cellules||[]).find(x=>Number(x.id)===Number(d.Cellule));
+ if(!manageDossier(d)||!d||ui.techOwner||!shareIdentity()||shareIdentity()!==d.EC_Email||d.EC_Habilite_ACL!==true||!authorizedEcCells()?.some(c=>Number(c.id)===Number(d.Cellule)))return null;
+ const c=shareCell(d);
  if(!c||!cellActive(c))return null;
- return [...new Set([...shareEmails(c.RC_Emails_ACL),...shareEmails(c.EC_Emails_ACL)])].filter(e=>e!==d.EC_Email).sort();
+ const rc=shareEmails(c.RC_Emails_ACL),ec=shareEmails(c.EC_Emails_ACL);
+ return [...new Set([...ec,...rc])].filter(e=>e!==d.EC_Email&&(!rc.includes(e)||d.Partage_RC_Anticipe_Active_ACL===true)).sort();
 }
 function shareRows(d){return (state.dossierPartages||[]).filter(r=>Number(r.Dossier)===Number(d.id));}
+function explicitRCShare(r){const m=typeof r?.Motif_Partage_RC==='string'?r.Motif_Partage_RC.trim():'';return r?.Confirmation_Partage_RC===true&&m.length>=8&&m.length<=500;}
+function shareStatus(d,r){
+ if(r.Actif!==true)return 'Révoqué';
+ if(r.Valide_ACL!==true)return 'Invalide';
+ if(shareRecipientIsRC(d,r.Destinataire_Email)){
+  if(d.Partage_RC_Anticipe_Active_ACL===true&&explicitRCShare(r)&&shareEmails(d.Partages_Lecture_Effective_ACL).includes(r.Destinataire_Email))return 'Partage volontaire actif';
+  if(shareEmails(d.RC_Acteurs_ACL).includes(r.Destinataire_Email))return 'Accès automatique RC (indépendant)';
+  return 'Partage ancien ou non confirmé — révoquer puis recréer';
+ }
+ return shareEmails(d.Partages_Lecture_Effective_ACL).includes(r.Destinataire_Email)?'Accessible':'En attente des conditions';
+}
+function syncShareRCFields(d){
+ const sel=$('dossier-share-email'),box=$('dossier-share-rc-confirmation'),motif=$('dossier-share-rc-motif'),consent=$('dossier-share-rc-consent');
+ if(!box||!motif||!consent)return;
+ const needed=!!d&&d.Partage_RC_Anticipe_Active_ACL===true&&shareRecipientIsRC(d,sel.value);
+ box.hidden=!needed;motif.disabled=!needed||ui.busy;consent.disabled=!needed||ui.busy;motif.required=needed;consent.required=needed;
+ if(!needed){motif.value='';consent.checked=false;}
+}
+function sharePayload(d,email,droit,date,motif,confirmed){
+ if(!shareCandidates(d)?.includes(email)||!['Consultation','Collaboration'].includes(droit))throw Error('Destinataire ou droit non autorisé.');
+ const payload={Dossier:Number(d.id),Destinataire_Email:email,Droit:droit,Actif:true,Date_Expiration:date};
+ if(shareRecipientIsRC(d,email)){
+  const reason=String(motif||'').trim();if(d.Partage_RC_Anticipe_Active_ACL!==true||confirmed!==true||reason.length<8||reason.length>500)throw Error('Confirmation et motif de 8 à 500 caractères obligatoires pour partager avec un RC.');
+  payload.Confirmation_Partage_RC=true;payload.Motif_Partage_RC=reason;
+ }
+ return payload;
+}
 function renderDossierPartages(d){
  const sel=$('dossier-share-email'),list=$('dossier-share-list'),old=sel.value;
  const candidates=shareCandidates(d),rows=shareRows(d),enabled=quickEnabled()&&!ui.busy&&candidates!==null&&Array.isArray(state.dossierPartages);
  sel.replaceChildren(new Option('— Choisir un destinataire —',''));list.replaceChildren();
- for(const email of candidates||[])if(!rows.some(r=>r.Candidat_Valide_ACL===true&&r.Destinataire_Email===email))sel.add(new Option(email,email));
+ for(const email of candidates||[])if(!rows.some(r=>r.Candidat_Valide_ACL===true&&r.Destinataire_Email===email))sel.add(new Option(email+(shareRecipientIsRC(d,email)?' · RC':' · EC'),email));
  if([...sel.options].some(o=>o.value===old))sel.value=old;
+ sel.onchange=()=>{if($('dossier-share-rc-motif'))$('dossier-share-rc-motif').value='';if($('dossier-share-rc-consent'))$('dossier-share-rc-consent').checked=false;syncShareRCFields(d);};syncShareRCFields(d);
  $('dossier-share-fields').disabled=!enabled;$('dossier-share-save').disabled=!enabled||sel.options.length<2;
  if(!enabled){empty(list,'Gestion indisponible : référent habilité et table des partages requis.');return;}
  if(!rows.length)empty(list,'Aucun partage préparé.');
  for(const r of C.sorted(rows)){
-  const el=item(r.Destinataire_Email,(r.Droit==='Collaboration'?'Collaboration (signalement, faits, rendez-vous, entretiens et documents)':'Consultation')+' · expiration : '+C.formatDate(r.Date_Expiration)+' · '+creationTrace(r,'Auteur_Email')+' · révocation : '+C.formatDate(r.Date_Revocation),r.Actif!==true?'Révoqué':r.Valide_ACL===true?(shareEmails(d.Partages_Lecture_Effective_ACL).includes(r.Destinataire_Email)?'Accessible':'En attente des conditions'):'Invalide');
+  const el=item(r.Destinataire_Email,(r.Droit==='Collaboration'?'Collaboration (selon les ACL)':'Consultation')+' · expiration : '+C.formatDate(r.Date_Expiration)+' · '+creationTrace(r,'Auteur_Email')+' · révocation : '+C.formatDate(r.Date_Revocation)+(explicitRCShare(r)?' · motif du partage RC : '+r.Motif_Partage_RC:''),shareStatus(d,r));
   if(r.Actif===true){const btn=node('button','btn btn-light','Révoquer');btn.type='button';btn.addEventListener('click',()=>revokeDossierPartage(d,r));el.append(btn);}list.append(el);
  }
 }
 async function saveDossierPartage(ev){ev.preventDefault();if(ui.busy)return;
  const d=(state.dossiers||[]).find(x=>Number(x.id)===Number(ui.selected)),email=$('dossier-share-email').value,droit=$('dossier-share-right').value,msg=$('dossier-share-message');
  if(!quickEnabled()||!shareCandidates(d)?.includes(email)||!Array.isArray(state.dossierPartages))return;
- if(!['Consultation','Collaboration'].includes(droit)){set(msg,'Niveau d’accès invalide.');return;}
+ let started=false;
  try{const date=isoToEpoch($('dossier-share-expiration').value);if(date&&date<isoToEpoch(localDate(new Date())))throw Error('Expiration passée.');
- ui.busy=true;renderDossierPartages(d);
+ const payload=sharePayload(d,email,droit,date,$('dossier-share-rc-motif')?.value,$('dossier-share-rc-consent')?.checked);
+ if(payload.Confirmation_Partage_RC&&!confirm('Confirmer le partage volontaire du dossier avec '+email+' ? Cet accès confidentiel est indépendant de la levée de l’anonymat.'))return;
+ ui.busy=true;started=true;renderDossierPartages(d);
  const fresh=C.rows(await grist.docApi.fetchTable(DOSSIER_PARTAGES_TABLE));
- if(fresh.some(r=>Number(r.Dossier)===Number(d.id)&&r.Destinataire_Email===email&&r.Candidat_Valide_ACL===true))throw Error('Partage actif déjà présent.');
- await grist.docApi.applyUserActions([['AddRecord',DOSSIER_PARTAGES_TABLE,null,{Dossier:Number(d.id),Destinataire_Email:email,Droit:droit,Actif:true,Date_Expiration:date}]]);
- closeEditor('dossier-share-form');await reload();set(msg,'Partage enregistré. L’accès dépend des conditions de confidentialité et des ACL Grist.');
- }catch(e){set(msg,'Création refusée : '+(e?.message||e));}finally{finishMetierWrite();const current=(state.dossiers||[]).find(x=>Number(x.id)===Number(ui.selected));if(current)renderDossierPartages(current);syncEditors();}
+ if(fresh.some(r=>Number(r.Dossier)===Number(d.id)&&r.Destinataire_Email===email&&r.Candidat_Valide_ACL===true))throw Error('Partage actif déjà présent. Révoquez l’ancien partage avant d’en créer un nouveau.');
+ const [ds,cs]=await Promise.all([grist.docApi.fetchTable('SIGMA_V2_DOSSIERS_TEST'),grist.docApi.fetchTable('SIGMA_CELLULES')]);
+ const fd=C.rows(ds).find(x=>sameId(x.id,d.id)),fc=C.rows(cs).find(x=>sameId(x.id,d.Cellule));
+ if(!fd||!fc||fd.EC_Email!==shareIdentity()||fd.Gestion_UI_ACL!==true||fd.EC_Habilite_ACL!==true||!sameId(fd.Cellule,d.Cellule)||fc.Archivee!==false)throw Error('Référent ou cellule modifié. Actualisez.');
+ const rc=shareEmails(fc.RC_Emails_ACL),ec=shareEmails(fc.EC_Emails_ACL);
+ if(!rc.includes(email)&&!ec.includes(email))throw Error('Destinataire non habilité. Actualisez.');
+ if(rc.includes(email)!==!!payload.Confirmation_Partage_RC||(rc.includes(email)&&fd.Partage_RC_Anticipe_Active_ACL!==true))throw Error('Conditions de partage RC modifiées. Actualisez.');
+ await grist.docApi.applyUserActions([['AddRecord',DOSSIER_PARTAGES_TABLE,null,payload]]);
+ closeEditor('dossier-share-form');await reload();set(msg,'Partage enregistré. Vérifiez son état effectif dans la liste.');
+ }catch(e){set(msg,'Création refusée ou non confirmée : '+(e?.message||e));}finally{if(started){finishMetierWrite();const current=(state.dossiers||[]).find(x=>Number(x.id)===Number(ui.selected));if(current)renderDossierPartages(current);syncEditors();}}
 }
 async function revokeDossierPartage(d,r){if(ui.busy||!quickEnabled()||shareCandidates(d)===null||r.Actif!==true||Number(ui.selected)!==Number(d.id))return;
  if(!confirm('Révoquer le partage de '+r.Destinataire_Email+' ?'))return;
@@ -1176,6 +1217,7 @@ function renderTransfer(d){
  if(!d)return;
  const av=$('suivi-avancement');av.replaceChildren(pill('Avancement',dossierProgress(d)),pill('Statut administratif',d.Statut),pill('Création',traceDate(d.Date_Creation)),pill('Saisine',C.formatDate(d.Date_Saisine)),pill('Clôture',d.Date_Cloture?C.formatDate(d.Date_Cloture):'Non clôturé'),pill('Tous les CR actifs signés',d.Signatures_Valides_ACL===true?'Oui':d.Signatures_Valides_ACL===false?'Non':'Indisponible'),pill('Levée confirmée',d.Levee_Anonymat_Confirmee_ACL===true?'Oui':d.Levee_Anonymat_Confirmee_ACL===false?'Non':'Indisponible'),pill('Rapport final validé',d.Rapport_Final_Valide_ACL===true?'Oui':d.Rapport_Final_Valide_ACL===false?'Non':'Indisponible'));
  for(const [label,rows] of [['Entretiens',state.entretiens],['Rendez-vous',state.rdv],['Versions de rapports',state.rapports]])av.append(pill(label,Array.isArray(rows)?String(rows.filter(r=>sameId(r.Dossier,d.id)).length):'Indisponible'));
+ const rcInfo=$('rc-access-explanation');if(rcInfo)set(rcInfo,(d.RC_Eligible_ACL===true?'Accès automatique du RC : conditions de signature et de levée satisfaites.':'Accès automatique du RC : signatures et levée de l’anonymat doivent être confirmées.')+(d.Partage_RC_Anticipe_Active_ACL===true?' Le référent peut aussi accorder un partage volontaire, indépendamment de ces conditions.':' Le partage volontaire anticipé avec un RC est désactivé dans ce document.'));
  const ref=$('suivi-referent');ref.replaceChildren(pill('Référent actuel',d.EC_Email||'Non affecté'));
  const box=$('transfer-section'),sel=$('transfer-cible');box.hidden=!manageDossier(d);if(box.hidden)return;
  const prev=sel.value,candidates=eligibleTransferEmails(d);sel.replaceChildren(new Option('— Choisir un EC habilité —',''));for(const email of candidates)sel.add(new Option(email,email));if(candidates.includes(prev))sel.value=prev;
