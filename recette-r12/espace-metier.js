@@ -308,7 +308,8 @@ function rcReviewQueue(){
   if(!cells.has(d.Cellule)||!rcDossier(d)||!M.gate(d))continue;
   let r;try{r=M.latest(state.rapports,d.id);}catch{return null;}
   if(!r||r.Version_Courante_ACL!==true||r.Etat_Circuit_ACL!==M.STATES.PENDING)continue;
-  if(typeof r.Createur_Email!=='string'||!validEmail(r.Createur_Email)||r.Createur_Email===actor)continue;
+  if(typeof r.Createur_Email!=='string'||!validEmail(r.Createur_Email)||(r.Createur_Email===actor&&d.EC_Email!==actor))continue;
+  if(r.Createur_Email===actor&&!(Array.isArray(d.EC_Acteurs_Rapport_ACL)&&d.EC_Acteurs_Rapport_ACL.includes(actor)))continue;
   result.push({d,r});
  }
  return result.sort((a,b)=>(Number(a.r.Date_Creation)||0)-(Number(b.r.Date_Creation)||0)||a.r.id-b.r.id);
@@ -323,7 +324,7 @@ function renderRcReview(home=false){
  if(rows===null){set(counter,'Indisponible');empty(list,'Les données nécessaires à la validation sont indisponibles. Actualisez ou contactez votre gestionnaire.');return;}
  set(counter,rows.length+' rapport(s) à valider');
  if(!rows.length){empty(list,'Aucun rapport en attente de votre validation.');return;}
- for(const {d,r} of (home?rows.slice(0,5):rows))list.append(item(dossierLabel(d.id)+' · '+val(r.Titre,'Rapport')+' · V'+r.Version,'Référent : '+val(d.EC_Email)+' · Création : '+traceDate(r.Date_Creation),'À valider RC',()=>{const fresh=rcReviewQueue();if(!fresh?.some(x=>x.r.id===r.id)){status('Ce rapport n’est plus en attente de votre validation. Actualisez.',true);return;}openDocument('rapports',r.id);}));
+ for(const {d,r} of (home?rows.slice(0,5):rows))list.append(item(dossierLabel(d.id)+' · '+val(r.Titre,'Rapport')+' · V'+r.Version,'Référent : '+val(d.EC_Email)+' · Création : '+traceDate(r.Date_Creation),r.Createur_Email===shareIdentity()?'À valider — mon rapport':'À valider RC',()=>{const fresh=rcReviewQueue();if(!fresh?.some(x=>x.r.id===r.id)){status('Ce rapport n’est plus en attente de votre validation. Actualisez.',true);return;}openDocument('rapports',r.id);}));
  if(home&&rows.length>5)empty(list,'Les autres rapports sont disponibles dans la rubrique Rapports à valider.');
 }
 // R12.17 — file personnelle de correction : RC référent compris, aucune donnée supplémentaire.
