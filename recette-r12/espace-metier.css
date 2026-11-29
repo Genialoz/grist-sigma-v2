@@ -149,3 +149,8 @@
 .central-technical{border:1px solid #c8d7e5;border-radius:10px;background:#f7fafc;padding:14px;margin:0 0 18px}.central-technical h3{margin:0 0 6px}.central-technical .central-choice{width:100%;max-width:620px}.central-settings-grid{grid-template-columns:minmax(0,1fr)}
 
 .central-identity-block{border:1px solid #c8d7e5;border-radius:10px;padding:16px;background:#f7fafc;margin:14px 0 20px}.central-identity-block h3{margin:0 0 8px}.central-identity-block .record-list{max-height:280px;overflow:auto}
+
+/* R12.10 — case à cocher Formation reçue : taille native, alignement à gauche. */
+#composition-fields .field.member-check{display:flex;flex-direction:row;align-items:center;justify-content:flex-start;gap:9px;min-height:40px;cursor:pointer}
+#composition-fields .field.member-check input[type=checkbox]{appearance:auto;width:18px;height:18px;min-width:18px;min-height:18px;flex:0 0 18px;margin:0;padding:0;accent-color:var(--blue);cursor:pointer}
+#composition-fields .field[hidden]{display:none!important}
