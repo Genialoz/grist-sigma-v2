@@ -159,3 +159,23 @@
 .search-reset-wrap{display:flex;align-items:flex-end;justify-content:flex-start;padding-bottom:2px}#search-reset{width:auto;min-height:32px;height:auto;padding:6px 12px;font-size:13px;line-height:1.4;align-self:flex-end}.dossier-category-field{max-width:420px;margin-bottom:12px}
 
 .dossier-category-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 16px}.dossier-category-tabs .btn{width:auto;min-height:34px;padding:6px 12px;font-size:13px}.dossier-category-tabs .active{background:var(--blue);color:white;border-color:var(--blue)}#dossier-category[hidden]{display:none!important}
+
+/* R12.22B.1 — formulaire de clôture autonome, sans impact sur les autres formulaires. */
+#dossier-cloture[hidden]{display:none!important}
+#dossier-cloture{margin:16px 0}
+.closure-card{border:1px solid #e5c8a4;border-radius:12px;background:#fdf9f3;padding:16px 18px;min-width:0}
+.closure-card>summary{cursor:pointer;font-size:15px;font-weight:750;color:var(--ink);line-height:1.5}
+.closure-card[open]>summary{margin-bottom:12px}
+.closure-body{display:grid;gap:10px;min-width:0}
+.closure-ready{margin:0;color:#235b43;font-size:13px;font-weight:700}
+.closure-info,.closure-step-note{margin:0;color:var(--ink);font-size:13px;line-height:1.6}
+.closure-step-note{border-left:3px solid #a9bfce;padding:6px 10px;background:#f0f5f8;border-radius:0 6px 6px 0}
+.closure-form{display:grid;gap:10px;min-width:0;margin:2px 0 0}
+.closure-field{display:grid;gap:6px;min-width:0;font-weight:650;font-size:13px;color:var(--ink)}
+.closure-field textarea{display:block;width:100%;min-width:0;min-height:96px;resize:vertical;font:inherit;font-weight:400;line-height:1.5;padding:10px 12px;color:var(--ink);background:white;border:1px solid #b5c8d8;border-radius:8px}
+.closure-field textarea:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.closure-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px}
+.closure-actions .btn{white-space:normal}
+.closure-feedback{margin:0;font-size:13px;color:#903b3b}
+.closure-feedback:empty{display:none}
+@media(max-width:600px){.closure-card{padding:12px}.closure-actions .btn{width:100%}}
