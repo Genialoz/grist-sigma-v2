@@ -518,7 +518,7 @@ function transmissionTask(r){return transmissionTasks().get(r?.id);}
 function canRetransmit(d,r){return window.SigmaParcoursMetier?.crWritable((state.entretiens||[]).find(e=>sameId(e.id,r?.Entretien)))===true&&!ui.techOwner&&activityWritable(d)&&d?.Referent_UI_ACL===true&&d.Gestion_UI_ACL===true&&d.EC_Habilite_ACL===true&&quickEnabled()&&!!transmissionTask(r);}
 function renewalInfo(r){return window.SigmaCRRenewal?.info(r,state.crPublications,state.crDecisions,state.crPreps,state.crRevocations)||null;}
 function renderCentralMailTemplates(){
- const panel=$('central-mail-templates');if(!panel)return;panel.hidden=!ui.centralAllowed;if(!ui.centralAllowed){panel.replaceChildren();return;}
+ const panel=$('central-mail-templates');if(!panel)return;panel.hidden=!ui.centralAllowed||!CENTRAL_MAIL_TEMPLATES_VISIBLE;if(panel.hidden){panel.replaceChildren();return;}
  panel.replaceChildren(node('h2',null,'Modèles nationaux de courriels'),node('p','hint','Modifiez l’objet et le message introductif. SIGMA ajoute automatiquement la date, le lien officiel et les instructions de connexion. Aucun envoi automatique.'));
  const open=node('button','btn btn-light','Charger les trois modèles');open.type='button';const body=node('div');panel.append(open,body);
  open.addEventListener('click',async()=>{open.disabled=true;body.replaceChildren();try{const M=window.SigmaCRCourriels,models=await M.loadTemplates(grist.docApi);for(const [kind,title] of [['notification','Notification'],['relance','Relance'],['renouvellement','Renouvellement']]){const original=models[kind],form=node('form','sigma-form'),heading=node('h3',null,title),sl=node('label','field','Objet'),subject=node('input'),ml=node('label','field wide','Message introductif'),intro=node('textarea'),save=node('button','btn','Enregistrer le modèle'),feedback=node('p','hint');subject.value=original.subject;subject.maxLength=160;subject.required=true;intro.value=original.intro;intro.rows=4;intro.maxLength=1000;intro.required=true;sl.append(subject);ml.append(intro);save.type='submit';save.disabled=!quickEnabled();form.append(heading,sl,ml,save,feedback);body.append(form);form.addEventListener('submit',async ev=>{ev.preventDefault();if(!quickEnabled()||save.disabled)return;save.disabled=true;try{const v=M.validateTemplate(subject.value,intro.value),live=(await M.loadTemplates(grist.docApi))[kind];if(live.id!==original.id||live.subject!==original.subject||live.intro!==original.intro)throw Error('Modèle modifié depuis son ouverture. Rechargez les modèles.');if(!confirm('Enregistrer ce modèle national pour tous les référents ?'))return;await grist.docApi.applyUserActions([['UpdateRecord',M.TEMPLATE_TABLE,live.id,{Objet:v.subject,Message:v.intro}]]);const check=(await M.loadTemplates(grist.docApi))[kind];if(check.subject!==v.subject||check.intro!==v.intro)throw Error('Enregistrement non confirmé. Rechargez.');Object.assign(original,check);feedback.textContent='Modèle enregistré.';}catch(e){feedback.textContent=String(e.message||e);}finally{save.disabled=!quickEnabled();}});}}catch(e){body.append(node('p','hint','Modèles indisponibles : '+String(e.message||e)));}finally{open.disabled=false;}});
@@ -1481,10 +1481,13 @@ function finishCentralWrite(){
  syncCentralSections();
 }
 // R12.4 : navigation locale de l’administration, sans modification des droits.
+// R12.19 : masquage de présentation réversible ; les modèles restent utilisés pour les courriels.
+const CENTRAL_MAIL_TEMPLATES_VISIBLE=false;
 let centralSection=null;
 function syncCentralSections(){
  const allowed=ui.centralAllowed===true, owner=allowed&&ui.techOwner===true;
- const available=allowed?['entites','cellules','rc','courriels',...(owner?['admins']:[])]:[];
+ const available=allowed?['entites','cellules','rc',...(CENTRAL_MAIL_TEMPLATES_VISIBLE?['courriels']:[]),...(owner?['admins']:[])]:[];
+ const settings=$('central-settings');if(settings)settings.hidden=!allowed||!CENTRAL_MAIL_TEMPLATES_VISIBLE;
  if(!available.includes(centralSection))centralSection=owner&&centralSection===null?'admins':'entites';
  $('central-technical').hidden=!owner;
  for(const b of document.querySelectorAll('[data-central-choice]')){
