@@ -547,8 +547,8 @@ function clearCentralErrors(form){for(const el of $(form).querySelectorAll('[ari
 function resetCentralEntite(){ $('central-entite-form').reset();$('central-entite-id').value='';$('central-entite-code').readOnly=false;$('central-entite-cancel').hidden=true;set($('central-entite-save'),'Créer l’entité');clearCentralErrors('central-entite-form');}
 function editCentralEntite(e){if(!ui.centralAllowed||ui.busy)return;resetCentralEntite();$('central-entite-id').value=e.id;for(const [id,key] of [['code','Code'],['nom','Nom'],['type','Type_Entite'],['ministere','Ministere'],['territoire','Territoire']])$('central-entite-'+id).value=e[key]||'';$('central-entite-code').readOnly=true;$('central-entite-cancel').hidden=false;set($('central-entite-save'),'Enregistrer l’entité');$('central-entite-nom').focus();}
 function renderCentralEntites(){const panel=$('central-entites-panel'),list=$('central-entites-list');panel.hidden=!ui.centralAllowed;list.replaceChildren();if(!ui.centralAllowed){resetCentralEntite();return;}const ok=Array.isArray(state.entites)&&quickEnabled()&&!ui.busy;$('central-entite-save').disabled=!ok;if(!Array.isArray(state.entites)){empty(list,'Référentiel des entités inaccessible.');return;}for(const e of [...state.entites].sort((a,b)=>String(a.Nom).localeCompare(String(b.Nom),'fr'))){const row=node('div','record'),info=node('span','record-main'),actions=node('div','record-aside');info.append(node('strong',null,entityLabel(e)),node('small',null,[e.Code,e.Ministere,e.Territoire,e.Actif===true?'Active':'Inactive'].filter(Boolean).join(' · ')));row.append(info,actions);for(const [label,fn] of [['Modifier',()=>editCentralEntite(e)],[e.Actif===true?'Désactiver':'Réactiver',()=>toggleCentralEntite(e)]]){const b=node('button','btn btn-light',label);b.type='button';b.disabled=!ok;b.addEventListener('click',fn);actions.append(b);}list.append(row);}if(!state.entites.length)empty(list,'Aucune entité enregistrée.');}
-async function saveCentralEntite(ev){ev.preventDefault();if(ui.busy)return;const msg=$('central-entite-message');clearCentralErrors('central-entite-form');try{if(!ui.centralAllowed||!quickEnabled()||!Array.isArray(state.entites))throw Error('Référentiel inaccessible.');const id=Number($('central-entite-id').value||0),old=id?entityById(id):null,Code=$('central-entite-code').value.trim().toUpperCase(),Nom=$('central-entite-nom').value.trim(),Type_Entite=$('central-entite-type').value,Ministere=$('central-entite-ministere').value,Territoire=$('central-entite-territoire').value.trim();if(id&&!old)throw Error('Entité introuvable. Actualisez.');if(!/^[A-Z][A-Z0-9_-]{1,39}$/.test(Code)||old&&Code!==old.Code||state.entites.some(e=>e.id!==id&&String(e.Code).toUpperCase()===Code))centralError('central-entite-code','Code invalide, déjà utilisé ou modifié.');if(Nom.length<3||Nom.length>150)centralError('central-entite-nom','Nom : 3 à 150 caractères.');if(!ENT_TYPES.includes(Type_Entite))centralError('central-entite-type','Sélectionnez le type d’entité.');if(!ENT_MIN.includes(Ministere))centralError('central-entite-ministere','Sélectionnez le ministère.');if(Territoire.length>150)centralError('central-entite-territoire','Territoire : 150 caractères au maximum.');const data={Nom,Type_Entite,Ministere,Territoire};ui.busy=true;await grist.docApi.applyUserActions([old?['UpdateRecord',METIER_TABLES.entites,id,data]:['AddRecord',METIER_TABLES.entites,null,{Code,...data,Actif:true}]]);resetCentralEntite();await reload();set(msg,old?'Entité modifiée.':'Entité créée.');}catch(e){set(msg,'Enregistrement refusé : '+(e?.message||e));}finally{ui.busy=false;renderCentralEntites();renderCentralCellules();}}
-async function toggleCentralEntite(e){if(ui.busy||!ui.centralAllowed||!quickEnabled())return;const msg=$('central-entite-message');try{if(e.Actif===true&&(!Array.isArray(state.cellules)||state.cellules.some(c=>Number(c.Entite)===Number(e.id))))throw Error('Désactivation impossible : une cellule est rattachée ou les dépendances sont indisponibles.');if(!confirm((e.Actif===true?'Désactiver ':'Réactiver ')+e.Nom+' ?'))return;ui.busy=true;await grist.docApi.applyUserActions([['UpdateRecord',METIER_TABLES.entites,e.id,{Actif:e.Actif!==true}]]);await reload();set(msg,'État de l’entité actualisé.');}catch(e){set(msg,e.message||e);}finally{ui.busy=false;renderCentralEntites();renderCentralCellules();}}
+async function saveCentralEntite(ev){ev.preventDefault();if(ui.busy)return;const msg=$('central-entite-message');clearCentralErrors('central-entite-form');try{if(!ui.centralAllowed||!quickEnabled()||!Array.isArray(state.entites))throw Error('Référentiel inaccessible.');const id=Number($('central-entite-id').value||0),old=id?entityById(id):null,Code=$('central-entite-code').value.trim().toUpperCase(),Nom=$('central-entite-nom').value.trim(),Type_Entite=$('central-entite-type').value,Ministere=$('central-entite-ministere').value,Territoire=$('central-entite-territoire').value.trim();if(id&&!old)throw Error('Entité introuvable. Actualisez.');if(!/^[A-Z][A-Z0-9_-]{1,39}$/.test(Code)||old&&Code!==old.Code||state.entites.some(e=>e.id!==id&&String(e.Code).toUpperCase()===Code))centralError('central-entite-code','Code invalide, déjà utilisé ou modifié.');if(Nom.length<3||Nom.length>150)centralError('central-entite-nom','Nom : 3 à 150 caractères.');if(!ENT_TYPES.includes(Type_Entite))centralError('central-entite-type','Sélectionnez le type d’entité.');if(!ENT_MIN.includes(Ministere))centralError('central-entite-ministere','Sélectionnez le ministère.');if(Territoire.length>150)centralError('central-entite-territoire','Territoire : 150 caractères au maximum.');const data={Nom,Type_Entite,Ministere,Territoire};ui.busy=true;await grist.docApi.applyUserActions([old?['UpdateRecord',METIER_TABLES.entites,id,data]:['AddRecord',METIER_TABLES.entites,null,{Code,...data,Actif:true}]]);resetCentralEntite();await reload();set(msg,old?'Entité modifiée.':'Entité créée.');}catch(e){set(msg,'Enregistrement refusé : '+(e?.message||e));}finally{finishCentralWrite();}}
+async function toggleCentralEntite(e){if(ui.busy||!ui.centralAllowed||!quickEnabled())return;const msg=$('central-entite-message');try{if(e.Actif===true&&(!Array.isArray(state.cellules)||state.cellules.some(c=>Number(c.Entite)===Number(e.id))))throw Error('Désactivation impossible : une cellule est rattachée ou les dépendances sont indisponibles.');if(!confirm((e.Actif===true?'Désactiver ':'Réactiver ')+e.Nom+' ?'))return;ui.busy=true;await grist.docApi.applyUserActions([['UpdateRecord',METIER_TABLES.entites,e.id,{Actif:e.Actif!==true}]]);await reload();set(msg,'État de l’entité actualisé.');}catch(e){set(msg,e.message||e);}finally{finishCentralWrite();}}
 function fillCentralEntites(){const sel=$('central-cellule-entite'),prev=sel.value;sel.replaceChildren(new Option('— Choisir une entité —',''));for(const e of state.entites||[])if(e.Actif===true||String(e.id)===prev)sel.add(new Option(entityLabel(e)+(e.Actif===true?'':' · inactive'),String(e.id)));sel.value=prev;}
 function centralDate(v){return Number(v)>0?new Date(Number(v)*1000).toISOString().slice(0,10):'';}
 function resetCentralCelluleEditor(){
@@ -610,9 +610,9 @@ async function saveCentralCellule(event){event.preventDefault();if(ui.busy)retur
   ui.busy=true;await grist.docApi.applyUserActions([previous?['UpdateRecord',METIER_TABLES.cellules,editId,data]:['AddRecord',METIER_TABLES.cellules,null,{Code:code,...data,Archivee:false,Active:true}]]);
   resetCentralCelluleEditor();await reload();set(message,previous?'Cellule mise à jour.':'Cellule créée. Elle est disponible pour les habilitations RC.');
  }catch(e){set(message,'Enregistrement de cellule refusé : '+(e?.message||e));}
- finally{ui.busy=false;renderCentralCellules();renderCentralEntites();}
+ finally{finishCentralWrite();}
 }
-async function setCelluleArchive(c,archive){const message=$('central-cellules-message');
+async function setCelluleArchive(c,archive){if(ui.busy)return;const message=$('central-cellules-message');
  try{
   if(!ui.centralAllowed||ui.busy||!quickEnabled()||!Array.isArray(state.cellules))throw Error('Opération non autorisée.');
   if(!c||!Number.isSafeInteger(Number(c.id)))throw Error('Cellule invalide.');
@@ -629,10 +629,10 @@ async function setCelluleArchive(c,archive){const message=$('central-cellules-me
   await grist.docApi.applyUserActions([['UpdateRecord',METIER_TABLES.cellules,Number(c.id),{Archivee:archive}]]);
   await reload();set(message,archive?'Cellule archivée sans suppression des données.':'Cellule réactivée.');
  }catch(e){set(message,'Changement de statut refusé : '+(e?.message||e));}
- finally{ui.busy=false;renderCentralCellules();}
+ finally{finishCentralWrite();}
 }
 async function deleteCentralCellule(c){
- const message=$('central-cellules-message');
+ if(ui.busy)return;const message=$('central-cellules-message');
  try{
   if(!ui.techOwner||!ui.centralAllowed||ui.busy||!quickEnabled()||!CELL_DELETE)
    throw Error('Suppression physique réservée à l’administration technique (Owner).');
@@ -653,7 +653,7 @@ async function deleteCentralCellule(c){
   resetCentralCelluleEditor();await reload();
   set(message,'Cellule '+check.code+' supprimée définitivement dans SIGMA TEST.');
  }catch(e){set(message,'Suppression refusée : '+(e?.message||e));}
- finally{ui.busy=false;renderCentralCellules();}
+ finally{finishCentralWrite();}
 }
 function renderCentralHabilitations(){if(!ui.centralAllowed)return;
  const panel=$('central-habilitations-panel'),msg=$('central-rc-message'),sel=$('central-rc-cellule'),list=$('central-rc-list');
@@ -674,7 +674,7 @@ function renderCentralHabilitations(){if(!ui.centralAllowed)return;
  if(!state.rcHabilitations.length)empty(list,'Aucun RC encore habilité.');
  set(msg,'Administration centrale : les administrateurs métier habilités peuvent créer et révoquer les RC selon les ACL Grist.');
 }
-async function saveCentralHabilitation(event){event.preventDefault();const msg=$('central-rc-message');
+async function saveCentralHabilitation(event){event.preventDefault();if(ui.busy)return;const msg=$('central-rc-message');
  try{
   if(!ui.centralAllowed||!quickEnabled()||ui.busy||!Array.isArray(state.rcHabilitations))throw Error('Administration centrale non autorisée ou référentiel RC indisponible.');
   const cell=Number($('central-rc-cellule').value),c=(state.cellules||[]).find(x=>Number(x.id)===cell&&cellActive(x)),email=$('central-rc-email').value.trim().toLowerCase();
@@ -687,9 +687,9 @@ async function saveCentralHabilitation(event){event.preventDefault();const msg=$
   ui.busy=true;
   await grist.docApi.applyUserActions([['AddRecord',METIER_TABLES.rcHabilitations,null,{Email:email,Cellule:cell,Role:'RC',Actif:true,Date_Debut:debut,Date_Fin:fin,Motif:motif}]]);
   $('central-rc-form').reset();await reload();set(msg,'Habilitation RC créée. Vérifier avec le compte concerné.');
- }catch(e){set(msg,'Habilitation centrale refusée : '+(e?.message||e));}finally{ui.busy=false;renderCentralHabilitations();}
+ }catch(e){set(msg,'Habilitation centrale refusée : '+(e?.message||e));}finally{finishCentralWrite();}
 }
-async function revokeCentralHabilitation(h){const msg=$('central-rc-message');
+async function revokeCentralHabilitation(h){if(ui.busy)return;const msg=$('central-rc-message');
  try{
   if(!ui.centralAllowed||ui.busy||!quickEnabled()||!activeHabilitation(h))throw Error('Révocation indisponible.');
   const motif=prompt('Motif de retrait du rôle RC (8 à 500 caractères) :','Fin de responsabilité sur la cellule');
@@ -701,7 +701,7 @@ async function revokeCentralHabilitation(h){const msg=$('central-rc-message');
   // Le motif n'est pas un audit serveur infalsifiable.
   await grist.docApi.applyUserActions([['UpdateRecord',METIER_TABLES.rcHabilitations,Number(h.id),{Actif:false,Motif:motif.trim()}]]);
   await reload();set(msg,'Responsable révoqué. Recontrôler immédiatement les ACL et habilitations EC.');
- }catch(e){set(msg,'Révocation RC refusée : '+(e?.message||e));}finally{ui.busy=false;renderCentralHabilitations();}
+ }catch(e){set(msg,'Révocation RC refusée : '+(e?.message||e));}finally{finishCentralWrite();}
 }
 // V2.7.0 — Le responsable technique peut déléguer la gestion centrale
 // sans céder ses droits Owner Grist. La table des administrateurs est Owner-write.
@@ -742,7 +742,7 @@ function editCentralAdmin(a){
  $('central-admin-cancel').hidden=false;
  $('central-admin-motif').focus();
 }
-async function saveCentralAdmin(event){event.preventDefault();const msg=$('central-admins-message');
+async function saveCentralAdmin(event){event.preventDefault();if(ui.busy)return;const msg=$('central-admins-message');
  try{
   if(!ui.techOwner||ui.busy||!quickEnabled()||!Array.isArray(state.adminsCentraux))throw Error('Administration technique non autorisée.');
   const editId=Number($('central-admin-edit-id').value||0),email=$('central-admin-email').value.trim().toLowerCase(),motif=$('central-admin-motif').value.trim();
@@ -764,9 +764,9 @@ async function saveCentralAdmin(event){event.preventDefault();const msg=$('centr
   }
   resetCentralAdminEditor();await reload();set(msg,before?'Habilitation centrale modifiée. Recontrôler les accès des comptes concernés.':'Administrateur central habilité. Accès Grist Editor requis.');
  }catch(e){set(msg,'Enregistrement du profil central refusé : '+(e?.message||e));}
- finally{ui.busy=false;renderCentralAdmins();}
+ finally{finishCentralWrite();}
 }
-async function setCentralAdminStatus(row,activate){const msg=$('central-admins-message');
+async function setCentralAdminStatus(row,activate){if(ui.busy)return;const msg=$('central-admins-message');
  try{
   if(!ui.techOwner||ui.busy||!quickEnabled()||!row||row.Role!=='AN')throw Error('Gestion centrale non autorisée.');
   if(!confirm((activate?'Réactiver':'Désactiver')+' le rôle central de '+row.Email+' ? Les droits seront modifiés immédiatement.'))return;
@@ -774,7 +774,7 @@ async function setCentralAdminStatus(row,activate){const msg=$('central-admins-m
   await grist.docApi.applyUserActions([['UpdateRecord',CENTRAL_ADMINS_TABLE,Number(row.id),{Actif:activate}]]);
   await reload();set(msg,activate?'Habilitation réactivée : vérifier les droits avec le compte concerné.':'Habilitation désactivée : vérifier immédiatement la perte de droits.');
  }catch(e){set(msg,'Changement de statut refusé : '+(e?.message||e));}
- finally{ui.busy=false;renderCentralAdmins();}
+ finally{finishCentralWrite();}
 }
 function renderRCHabilitations(){
  const box=$('rc-habilitations-panel'),sel=$('rc-hab-cellule'),list=$('rc-habilitations-list'),msg=$('rc-hab-message');
@@ -1294,7 +1294,16 @@ async function saveCentralIdentity(event){
   if(matches.length!==1||matches[0].Type_Utilisateur!==type||matches[0].Identite_Valide_ACL!==true)throw Error('Inscription non confirmée ou doublon. Actualisez et contrôlez le registre avant de réessayer.');
   $('central-identity-form').reset();await reload();set(msg,'Identité inscrite et valide. Aucun rôle métier ni partage Grist attribué.');
  }catch(e){set(msg,'Inscription : '+(e?.message||e));}
- finally{if(started){ui.busy=false;renderCentralIdentities();}}
+ finally{if(started)finishCentralWrite();}
+}
+// R12.5 : après reload() sous verrou, réévaluer tous les panneaux centraux.
+function finishCentralWrite(){
+ ui.busy=false;
+ if(ui.tab!=='administration')return;
+ const rcMessage=$('central-rc-message'),feedback=rcMessage.textContent;
+ renderCentralAdmins();renderCentralIdentities();renderCentralEntites();renderCentralCellules();renderCentralHabilitations();
+ if(ui.centralAllowed&&feedback) set(rcMessage,feedback);
+ syncCentralSections();
 }
 // R12.4 : navigation locale de l’administration, sans modification des droits.
 let centralSection=null;
