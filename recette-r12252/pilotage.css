@@ -27,3 +27,13 @@
 
 /* Règle héritée conservée pour les cartes de la rubrique Archives. */
 .archive-kpi strong{overflow-wrap:anywhere}
+
+/* R12.25.3 — alignement du formulaire de confidentialité uniquement. */
+.pilotage-policy-form{gap:16px;align-items:flex-end;padding:16px}
+.pilotage-policy-form .field.pilotage-policy-check{display:flex;flex-direction:row;align-items:center;justify-content:flex-start;gap:10px;flex:0 1 auto;min-width:0;min-height:44px;padding:0 12px 0 0;cursor:pointer;font-size:.86rem}
+.pilotage-policy-form .pilotage-policy-check input[type="checkbox"]{appearance:auto;width:20px;height:20px;min-width:20px;min-height:20px;flex:0 0 20px;margin:0;padding:0;accent-color:var(--blue,#1767a1);cursor:pointer}
+.pilotage-policy-form .pilotage-policy-check span{line-height:1.45}
+.pilotage-policy-form .field:not(.pilotage-policy-check){flex:0 1 190px;min-width:120px}
+.pilotage-policy-form input[type="number"],.pilotage-policy-form .btn{min-height:44px;margin:0}
+.pilotage-policy-form input:focus-visible{outline:2px solid var(--focus,#1767a1);outline-offset:3px}
+@media(max-width:650px){.pilotage-policy-form .field.pilotage-policy-check,.pilotage-policy-form .field:not(.pilotage-policy-check){flex:1 1 100%;min-width:0}.pilotage-policy-form .btn{width:100%}}
