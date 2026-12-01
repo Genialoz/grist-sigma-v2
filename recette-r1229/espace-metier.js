@@ -32,7 +32,7 @@ function syncNavGroups(){
 function roleNavigation(){
  // R12.8 : priorité au profil central dans cet espace ; aucune rubrique de traitement.
  // Ce choix d'interface ne modifie pas les droits serveur Grist.
- if(ui.techOwner===true||ui.centralAllowed===true)return {accueil:false,nouveau:false,dossiers:false,agenda:false,taches:false,entretiens:false,cr:false,rapports:false,'validation-rc':false,'correction-rapport':false,rc:false,pilotage:false,'gestion-ec':false,organisation:false,composition:false,administration:ui.centralAllowed===true,'archives-central':ui.centralAllowed===true,'pilotage-national':ui.centralAllowed===true,'stats-param':ui.centralAllowed===true,conventions:ui.centralAllowed===true,'documents-dossiers':false,'documents-admin':ui.centralAllowed===true};
+ if(ui.techOwner===true||ui.centralAllowed===true)return {accueil:false,nouveau:false,dossiers:false,agenda:false,taches:false,entretiens:false,cr:false,rapports:false,'validation-rc':false,'correction-rapport':false,rc:false,pilotage:false,'gestion-ec':false,organisation:false,composition:false,administration:ui.centralAllowed===true,'archives-central':ui.centralAllowed===true,'pilotage-national':ui.centralAllowed===true,'stats-param':ui.centralAllowed===true,conventions:ui.centralAllowed===true&&ui.techOwner!==true,'documents-dossiers':false,'documents-admin':ui.centralAllowed===true&&ui.techOwner!==true};
  const cells=Array.isArray(state.cellules)?state.cellules:[];
  const personal=shareIdentity();
  const ec=cells.some(c=>cellActive(c)&&c.Composition_Lecture_UI_ACL===true&&personal&&shareEmails(c.EC_Emails_ACL).includes(personal));
