@@ -57,6 +57,7 @@
    (primary&&page!==primary?other:main).append(a);return {page,a};
   });
   host.append(note);
+  presentationControls(host,links,mode);
   // Un seul appel de résolution d'URL. Ne conserver ni jeton ni identité.
   getLink(api,pages[0],true).then(url=>{
    if(host._pjSeq!==seq||!host.isConnected)return;
@@ -70,10 +71,39 @@
    note.textContent='Lien de retour indisponible. Revenez à l’onglet initial, ou cliquez sur Actualiser pour réessayer.';
   });
  }
+ // Optional local presentation bridge. No identity, document data, or token is sent.
+ // The normal links remain unchanged. The bridge only requests native Grist navigation.
+ function presentationControls(host,links,mode){
+  const box=el('details',undefined,'sigma-pj-help');
+  box.append(el('summary','Présentation · Voir en tant que (même onglet) — R12.29.3'));
+  const note=el('p','Activez le favori local Navigation SIGMA dans l’onglet Grist normal, puis utilisez un bouton ci-dessous. Sans ce favori, ouvrez la page via le menu Grist du même onglet.','sigma-pj-note');
+  note.setAttribute('role','status');box.append(note);
+  const line=el('div',undefined,'sigma-pj-linkline');box.append(line);
+  const origin='https://grist.numerique.gouv.fr';
+  for(const {page,a} of links){
+   const b=el('button',PAGE_LABELS[page]||'Retour','sigma-pj-link');b.type='button';
+   b.style.cursor='pointer';
+   b.addEventListener('click',()=>{
+    // Fail closed on missing link, unexpected origin, or an absent helper.
+    let url;try{url=new URL(a.href);}catch(_){url=null;}
+    if(!url||url.origin!==origin||window.parent===window){note.textContent='Navigation locale indisponible : utilisez le menu Grist de l’onglet initial. Aucun nouvel onglet ouvert.';return;}
+    const requestId=globalThis.crypto?.randomUUID?.()||String(Date.now())+'-'+Math.random().toString(36).slice(2);
+    b.disabled=true;note.textContent='Demande de navigation dans cet onglet…';
+    let timer;
+    function finish(message){clearTimeout(timer);window.removeEventListener('message',onReply);b.disabled=false;note.textContent=message;}
+    function onReply(event){const x=event.data;if(event.source!==window.parent||event.origin!==origin||!x||x.type!=='sigma-pj-nav-result-v1'||x.requestId!==requestId)return;
+     finish(x.ok===true?'Navigation demandée au menu Grist.':'Navigation non disponible : utilisez le menu Grist dans cet onglet.');}
+    window.addEventListener('message',onReply);
+    timer=setTimeout(()=>finish('Favori local non actif ou navigation indisponible. Utilisez le menu Grist du même onglet ; aucun nouvel onglet ouvert.'),1500);
+    try{window.parent.postMessage({type:'sigma-pj-nav-v1',page,requestId},origin);}catch(_){finish('Navigation indisponible : utilisez le menu Grist du même onglet.');}
+   });line.append(b);
+  }
+  host.append(box);
+ }
  function el(tag,text,cls){const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(cls)node.className=cls;return node;}
  function mount(host,{api,role,mode='dossier',compact=false,single=true,returnOnly=false,page,label}={}){if(!host||!api)return;const seq=(host._pjSeq||0)+1;host._pjSeq=seq;host.replaceChildren();const copy=roleCopy(role),target=page||PAGES[mode];if(!returnOnly){host.append(el('h2',copy.title),el('p',copy.intro));const hint=el('p',copy.hint,'sigma-pj-note');host.append(hint);if(!compact){const m=el('div','Actualisation des échanges autorisés…','sigma-pj-stats');host.append(m);Promise.all(tables[mode].map(t=>api.fetchTable(t))).then(values=>{if(host._pjSeq!==seq||!host.isConnected)return;const s=stats(rows(values[0]),rows(values[1]),mode);m.replaceChildren();for(const [n,k] of [[s.total,'Documents'],[s.pending,'À joindre'],[s.done,'Déposés']]){const x=el('div',undefined,'sigma-pj-stat');x.append(el('strong',String(n)),el('span',k));m.append(x);}if(!s.scopes)m.append(el('p','Aucun échange actif pour ce compte.','sigma-pj-note'));}).catch(()=>{if(host._pjSeq===seq)m.textContent='Échanges non disponibles pour ce compte ou actualisation nécessaire.';});}
  const h=el('details',undefined,'sigma-pj-help');h.append(el('summary','Comment déposer une pièce jointe ?'));const ol=el('ol');for(const t of ['Ouvrez l’espace documentaire et choisissez « Nouveau dépôt ».','Indiquez un intitulé, puis cliquez sur « Préparer le dépôt ».','Dans le panneau de droite, vérifiez la référence et cliquez sur le trombone 📎 dans la colonne Pièce jointe. Choisissez un fichier TXT fictif, puis Ouvrir.','Vérifiez que l’état devient « Déposé » ; actualisez si nécessaire. Pour plusieurs fichiers, préparez un dépôt par fichier.'])ol.append(el('li',t));h.append(ol);host.append(h);}
- const line=el('div',undefined,'sigma-pj-linkline');const a=el('a',label||(returnOnly?'Retour à mon espace':'Ouvrir '+(mode==='admin'?'les échanges administratifs':'mes documents')),'sigma-pj-link');a.target='_blank';a.rel='noopener noreferrer';a.setAttribute('aria-disabled','true');a.tabIndex=-1;const info=el('span','Préparation du lien…','sigma-pj-note');line.append(a,info);host.append(line);getLink(api,target,single).then(url=>{if(host._pjSeq!==seq||!host.isConnected)return;a.href=url;a.removeAttribute('aria-disabled');a.tabIndex=0;info.textContent='Même document Grist · affichage épuré. En simulation, vérifiez l’identité dans l’onglet initial ; si elle n’est pas conservée, utilisez la page correspondante depuis ce même onglet.';}).catch(()=>{if(host._pjSeq!==seq)return;info.textContent='Lien indisponible. Dans le menu Grist, ouvrez « '+PAGE_LABELS[target]+' ».';});
+ const line=el('div',undefined,'sigma-pj-linkline');const a=el('a',label||(returnOnly?'Retour à mon espace':'Ouvrir '+(mode==='admin'?'les échanges administratifs':'mes documents')),'sigma-pj-link');a.target='_blank';a.rel='noopener noreferrer';a.setAttribute('aria-disabled','true');a.tabIndex=-1;const info=el('span','Préparation du lien…','sigma-pj-note');line.append(a,info);host.append(line);presentationControls(host,[{page:target,a}],mode);getLink(api,target,single).then(url=>{if(host._pjSeq!==seq||!host.isConnected)return;a.href=url;a.removeAttribute('aria-disabled');a.tabIndex=0;info.textContent='Compte authentifié : ouverture en affichage épuré. En simulation « Voir en tant que », utilisez le mode Présentation ci-dessous ou le menu Grist du même onglet.';}).catch(()=>{if(host._pjSeq!==seq)return;info.textContent='Lien indisponible. Dans le menu Grist, ouvrez « '+PAGE_LABELS[target]+' ».';});
  }
  return {PAGES,COPY,roleCopy,resolveRole,pageUrl,pageUrlFromReferrer,scopeLabel,rows,stats,mount,returnTargets,mountReturn};
 });
