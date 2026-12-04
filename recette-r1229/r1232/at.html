@@ -1,8 +1,9 @@
-<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SIGMA – Autorité chargée du traitement</title><link rel="stylesheet" href="rapports.css?v=2.4.0"><link rel="stylesheet" href="sigma-redaction.css?v=2.8.2.3"><link rel="stylesheet" href="rapport-circuit.css?v=r12.24.2"><link rel="stylesheet" href="pj-access.css?v=r12.29.1"><link rel="stylesheet" href="at-suivi.css?v=r12.32.0-atux2"><script src="https://docs.getgrist.com/grist-plugin-api.js"></script><script defer src="sigma-redaction.js?v=2.8.2.5"></script><script defer src="circuit-rapport-core.js?v=r12.32.0"></script><script defer src="rapport-circuit-grist.js?v=r12.32.0-atux2"></script><script defer src="at-suivi-form.js?v=r12.32.0-atux2"></script><script defer src="pj-access.js?v=r12.29.3"></script><script defer src="at.js?v=r12.32.0-atux2"></script></head>
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SIGMA – Autorité chargée du traitement</title><link rel="stylesheet" href="rapports.css?v=2.4.0"><link rel="stylesheet" href="sigma-redaction.css?v=2.8.2.3"><link rel="stylesheet" href="rapport-circuit.css?v=r12.24.2"><link rel="stylesheet" href="pj-access.css?v=r12.29.1"><link rel="stylesheet" href="at-suivi.css?v=r12.32.0-suivi3"><script src="https://docs.getgrist.com/grist-plugin-api.js"></script><script defer src="sigma-redaction.js?v=2.8.2.5"></script><script defer src="circuit-rapport-core.js?v=r12.32.0-suivi3"></script><script defer src="rapport-circuit-grist.js?v=r12.32.0-atux2"></script><script defer src="at-suivi-form.js?v=r12.32.0-suivi3"></script><script defer src="pj-access.js?v=r12.29.3"></script><script defer src="at.js?v=r12.32.0-suivi3"></script></head>
 <body class="sigma-at-page">
 <header class="at-topbar"><div><div class="at-brand">Σ SIGMA <small>R12.32.0 · TEST</small></div><div class="at-subtitle">Autorité chargée du traitement</div></div><button type="button" class="at-refresh" id="at-reload">Actualiser</button></header>
 <main class="at-main">
 <p role="status" aria-live="polite" id="at-status"></p>
+<nav id="at-home-nav" class="at-home-nav" aria-label="Navigation de l’espace AT" hidden><button type="button" id="at-nav-missions" aria-pressed="true">Mes missions</button><button type="button" id="at-nav-documents" aria-pressed="false">Pièces transmises pour traitement</button></nav>
 <section id="at-home" hidden>
  <div class="at-intro"><h1>Mes signalements à traiter</h1><p class="hint">Retrouvez vos rapports transmis et actualisez les suites données. Seules vos missions actives sont consultables.</p></div>
  <div id="at-counts" class="at-counts" aria-label="Filtres rapides des missions"></div>
@@ -13,8 +14,8 @@
  <div id="at-empty" class="at-empty" hidden></div>
  <div class="at-pagination"><p id="at-range" class="hint" aria-live="polite"></p><label>Par page<select id="at-page-size"><option>10</option><option>25</option><option>50</option></select></label><div class="at-page-buttons"><button type="button" class="secondary" id="at-prev">Précédent</button><button type="button" class="secondary" id="at-next">Suivant</button></div></div>
  </section>
- <div id="at-doc-home"></div>
 </section>
+<section id="at-doc-page" class="panel at-doc-page" hidden aria-label="Pièces transmises pour traitement"><div id="at-doc-home"></div></section>
 <section id="at-detail" class="panel at-detail" hidden>
  <button type="button" class="secondary at-back" id="at-back">← Retour à mes missions</button>
  <div class="at-detail-head"><div><h1 id="at-title" tabindex="-1"></h1><p id="at-meta" class="hint"></p></div><span class="at-state at-state-done">Mission active</span></div>

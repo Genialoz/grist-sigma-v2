@@ -2,7 +2,8 @@
 (function(root,factory){const m=factory();if(typeof module==='object'&&module.exports)module.exports=m;else root.SigmaCircuitRapport=m;})(typeof window==='undefined'?globalThis:window,function(){'use strict';
 const STATES=Object.freeze({DRAFT:'Brouillon',PENDING:'À valider RC',REJECTED:'Correction demandée',APPROVED:'Validé RC',INVALID:'Incohérent'});
 const ACTIONS=Object.freeze({SUBMIT:'Soumission EC',SUBMIT_RC:'Soumission RC',APPROVE:'Validation RC',SELF_APPROVE:'Validation RC référent',SELF_APPROVE_RC:'Validation RC rédacteur',DIRECT_RC:'Validation directe RC',REJECT:'Demande de correction RC'});
-const TYPES=Object.freeze(['Mesure de protection/conservatoire','Enquête administrative','Procédure disciplinaire','Protection fonctionnelle','Signalement au procureur','Autre']);
+const TYPES=Object.freeze(['Mesure de protection/conservatoire','Enquête administrative','Procédure disciplinaire','Protection fonctionnelle','Signalement au procureur','Sanction disciplinaire prononcée','Autre']);
+const SANCTION='Sanction disciplinaire prononcée';
 const STATUS=Object.freeze(['Inconnu','Engagé','Réalisé','Terminé']);
 const validId=v=>Number.isSafeInteger(v)&&v>0;
 const email=v=>typeof v==='string'&&v===v.trim().toLowerCase()&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)&&v!=='anon@getgrist.com';
@@ -26,6 +27,7 @@ function suiviPayload(input){
  const seen=new Set(), normalized=[];
  for(const m of measures){
   if(!m||!TYPES.includes(m.Type)||seen.has(m.Type)||!STATUS.includes(m.Etat))throw Error('Type ou état de mesure invalide.');
+  if(m.Type===SANCTION&&!['Réalisé','Terminé'].includes(m.Etat))throw Error('Une sanction prononcée doit être réalisée ou terminée.');
   seen.add(m.Type);
   const d=m.Date, ms=typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)?Date.parse(d+'T00:00:00Z'):NaN;
   if(!Number.isFinite(ms)||new Date(ms).toISOString().slice(0,10)!==d||d<'1900-01-01')throw Error('Date de mesure invalide.');
@@ -47,4 +49,4 @@ function readMesures(s){
  if(data.Etat!==s.Etat||data.Date_Suites!==s.Date_Suites||JSON.stringify([...data.Types].sort())!==JSON.stringify((s.Types||[]).filter(x=>x!=='L').sort()))throw Error('Détail des mesures incohérent.');
  return JSON.parse(data.Mesures_JSON);
 }
-return Object.freeze({suiviPayload,readMesures,STATES,ACTIONS,TYPES,STATUS,latest,state,eligible,gate,canAct,approvedReport,transmissionActor,canTransmit,atProjection,suitePayload});});
+return Object.freeze({suiviPayload,readMesures,STATES,ACTIONS,TYPES,STATUS,SANCTION,latest,state,eligible,gate,canAct,approvedReport,transmissionActor,canTransmit,atProjection,suitePayload});});
