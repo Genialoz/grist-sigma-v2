@@ -1,0 +1,120 @@
+/* SIGMA R12.45.9 TEST — validation de cohérence des agrégats ; aucune lecture supplémentaire. */
+(function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else root.SigmaPilotage=api;})(typeof window==='undefined'?globalThis:window,function(){'use strict';
+const VERSION='R12.45.9 TEST';
+const metrics=[['total','Signalements reçus'],['new','Nouveaux'],['active','En cours'],['closed','Clôturés'],['archived','Dont archivés'],['outside','Dossiers avec uniquement des faits hors champ'],['facts','Faits non retirés'],['withInterview','Dossiers avec entretien'],['interviews','Entretiens non annulés'],['orientations','Orientations réalisées (dernière version)'],['aids','Aides réalisées (dernière version)'],['approved','Dossiers avec rapport final validé'],['transmitted','Dossiers avec transmission AT']];
+const groupLabels={themes:'Thèmes — dossiers distincts',criteria:'Critères de discrimination — dossiers distincts',orientations:'Orientations réalisées — dossiers distincts',aids:'Aides réalisées — dossiers distincts',suites:'Suites déclarées réalisées / terminées — dossiers distincts',composition:'Composition estimée — fonction et genre'};
+const roles=['Déclarant','Victime','Témoin','Personne mise en cause'];const axes=['genre','catégorie','âge','relation','catégorie et genre','âge et genre'];
+const groups=[...Object.keys(groupLabels),...roles.flatMap(r=>axes.map(a=>r+' / '+a))];
+const note='Année de saisine : état actuel des dossiers et actions associées, archives incluses. Un dossier peut relever de plusieurs thèmes, personnes ou actions ; les ventilations ne sont pas additives. Le délai utilise la date d’orientation saisie, pas un horodatage de réalisation. Les totaux généraux restent visibles. La protection des ventilations et délais est calculée dans Grist, par cellule et année. Un résultat masqué n’est pas un zéro. Politique TEST, à valider avec le DPO.';
+const MASK='Masqué',UNAVAILABLE='Indisponible',EMPTY='Non renseigné';
+const integer=n=>Number.isSafeInteger(n)&&n>=0;
+function parse(s,detail=false){if(typeof s!=='string')throw Error('Données non autorisées ou non calculées.');const x=JSON.parse(s);if(!x||typeof x!=='object'||Array.isArray(x))throw Error('Agrégat indisponible.');if(detail&&(x.version!==2||!x.years||typeof x.years!=='object'||Array.isArray(x.years)||!integer(x.threshold)||x.threshold===1||x.threshold>100||!integer(x.policyId)))throw Error('Agrégat non recalculé. Actualisez le document Grist.');return detail?x.years:x;}
+function policyOf(cells){let policy=null;for(const c of cells){parse(c.Pilotage_Detail_JSON,true);const {threshold,policyId}=JSON.parse(c.Pilotage_Detail_JSON);if(policy&&(policy.threshold!==threshold||policy.policyId!==policyId))throw Error('Politique statistique en cours de recalcul. Actualisez.');policy={threshold,policyId};}return policy||{threshold:5,policyId:0};}
+function add(a,b){if(a===null||b===null)return null;if(!integer(a)||!integer(b))throw Error('Valeur statistique invalide.');const n=a+b;if(!integer(n))throw Error('Total statistique hors limites.');return n;}
+const baseKeys=['total','new','active','closed','archived'];
+const detailKeys=metrics.map(([k])=>k).filter(k=>!baseKeys.includes(k));
+const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+function validateScope(cells){
+ if(!Array.isArray(cells)||!cells.length)throw Error('Aucune cellule accessible : aucun indicateur calculable.');
+ const ids=new Set();for(const c of cells){if(!record(c)||!Number.isSafeInteger(c.id)||c.id<=0||ids.has(c.id))throw Error('Périmètre statistique incohérent.');ids.add(c.id);}
+}
+function validateYear(base,detail,y){
+ const hasBase=Object.hasOwn(base,y),hasDetail=Object.hasOwn(detail,y);
+ const b=hasBase?base[y]:{},d=hasDetail?detail[y]:null;
+ const fail=()=>{throw Error('Agrégats incomplets ou incohérents pour '+y+'. Actualisez le document Grist.');};
+ if(hasBase&&(!record(b)||baseKeys.some(k=>!Object.hasOwn(b,k)||!integer(b[k]))||b.total===0||b.new+b.active+b.closed!==b.total||b.archived>b.closed))fail();
+ if(!hasDetail){if(hasBase)fail();return {b,d};}
+ if(!record(d)||!record(d.counts)||!record(d.groups)||!record(d.org))fail();
+ const counts=d.counts,received=Object.hasOwn(counts,'received')?counts.received:0;
+ if(!integer(received)||received!==(hasBase?b.total:0))fail();
+ for(const k of detailKeys){if(!Object.hasOwn(counts,k)||(!integer(counts[k])&&!(counts[k]===null&&['orientations','aids'].includes(k))))fail();}
+ if(!received&&detailKeys.some(k=>counts[k]!==0))fail();
+ if(received&&['outside','withInterview','approved','transmitted'].some(k=>counts[k]>received))fail();
+ return {b,d};
+}
+function aggregate(cells,year){validateScope(cells);const policy=policyOf(cells),K=policy.threshold;const totals=Object.fromEntries(metrics.map(([k])=>[k,0])),g=Object.fromEntries(groups.map(k=>[k,{}])),org={};let orgMasked=false,delaySum=0,delayN=0,delayMasked=false,delayUnavailable=false;for(const cell of cells){const base=parse(cell.Pilotage_JSON),detail=parse(cell.Pilotage_Detail_JSON,true);const ys=year?[year]:[...new Set([...Object.keys(base),...Object.keys(detail)])];for(const y of ys){if(!/^\d{4}$/.test(y))throw Error('Exercice invalide.');const {b,d}=validateYear(base,detail,y);for(const [k] of metrics){const v=Object.hasOwn(b,k)?b[k]:d&&Object.hasOwn(d.counts,k)?d.counts[k]:0;totals[k]=add(totals[k],v);}if(!d)continue;if(!d.counts||!d.groups||!d.org)throw Error('Agrégat incomplet.');for(const k of groups){const v=d.groups[k];if(v===UNAVAILABLE){g[k]=UNAVAILABLE;continue;}if(g[k]===UNAVAILABLE)continue;if(v===null){g[k]=null;continue;}if(g[k]===null||v===undefined)continue;if(typeof v!=='object'||Array.isArray(v))throw Error('Ventilation invalide.');for(const [label,n] of Object.entries(v)){if(!integer(n)||(n>0&&n<K))throw Error('Petit effectif non protégé.');g[k][label]=add(g[k][label]||0,n);}}if(Object.hasOwn(d.org,"Ventilation organisation masquée"))orgMasked=true;for(const [k,v] of Object.entries(d.org))org[k]=add(Object.hasOwn(org,k)?org[k]:0,v);if(d.delayStatus==='unavailable')delayUnavailable=true;else if(d.delayStatus==='masked')delayMasked=true;else if(d.delayStatus==='empty'&&d.delay===null){}else if(d.delayStatus==='available'&&Array.isArray(d.delay)&&integer(d.delay[0])&&integer(d.delay[1])&&d.delay[1]>0&&d.delay[1]>=K){delaySum+=d.delay[0];delayN+=d.delay[1];}else throw Error('Délai invalide.');}}
+if(orgMasked){for(const k of Object.keys(org))if(k!=="fiches")delete org[k];org["Ventilation organisation masquée"]=null;}return {totals,groups:g,org,policy,delay:delayUnavailable||delayMasked||!delayN?null:Math.round(delaySum/delayN*10)/10,delayStatus:delayUnavailable?UNAVAILABLE:delayMasked?MASK:!delayN?EMPTY:null};}
+const fmt=n=>n===null?UNAVAILABLE:typeof n==='number'?n.toLocaleString('fr-FR'):String(n);
+function tables(data){const table=(title,rows)=>({title,headers:['Indicateur / modalité','Valeur'],rows});const out=[table('Activité consolidée',[...metrics.map(([k,l])=>[l,data.totals[k]===null?UNAVAILABLE:data.totals[k]]),['Délai moyen saisine → date de la première orientation au statut Réalisée (jours)',data.delayStatus||data.delay]])];for(const [k,v] of Object.entries(data.groups)){out.push(table(groupLabels[k]||k,v===null?[['Distribution masquée',MASK]]:v===UNAVAILABLE?[['Distribution indisponible',UNAVAILABLE]]:Object.entries(v).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0],'fr'))));}out.push(table('Organisation — fiches par exercice',Object.entries(data.org).map(([k,v])=>[k,v===null?MASK:v]).sort((a,b)=>a[0].localeCompare(b[0],'fr'))));return out;}
+const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;};
+const sections=[['all','Vue d’ensemble'],['activity','Activité'],['themes','Faits et discriminations'],['persons','Personnes concernées'],['care','Accompagnement et suites'],['org','Organisation des cellules']];
+const labels=Object.fromEntries(metrics);
+function dashboard(root,cells,national){
+ if(!root)return;
+ const oldY=root.querySelector('[data-pilotage-year]')?.value,oldC=root.querySelector('[data-pilotage-cell]')?.value;
+ let which=root.querySelector('[data-pilotage-group][aria-pressed="true"]')?.dataset.pilotageGroup||'all',role=root.querySelector('[data-pilotage-role][aria-pressed="true"]')?.dataset.pilotageRole||roles[0];
+ const oldExport=root.querySelector('[data-pilotage-export-scope]')?.value||'all';
+ root.replaceChildren(); const shell=el('div',undefined,'pilotage-shell');root.append(shell);
+ const header=el('div',undefined,'pilotage-heading');header.append(el('h2',national?'Pilotage national VDHAS':'Pilotage de ma cellule'),el('span',VERSION,'pilotage-version'));shell.append(header);
+ const methodology=el('details',undefined,'pilotage-method');methodology.append(el('summary','Périmètre, méthode et confidentialité'),el('p',note,'hint'));shell.append(methodology);
+ try{
+  validateScope(cells);
+  policyOf(cells);
+  const ys=[...new Set(cells.flatMap(c=>[...Object.keys(parse(c.Pilotage_JSON)),...Object.keys(parse(c.Pilotage_Detail_JSON,true))]))].filter(y=>/^\d{4}$/.test(y)).sort().reverse();
+  const toolbar=el('div',undefined,'pilotage-toolbar'),sel=el('select'),cs=el('select');sel.dataset.pilotageYear='';cs.dataset.pilotageCell='';
+  sel.add(new Option('Toutes les années',''));for(const y of ys)sel.add(new Option(y,y));
+  cs.add(new Option(national?'Toutes les cellules':'Toutes mes cellules',''));for(const c of cells)cs.add(new Option(c.Nom||c.Code||'Cellule '+c.id,String(c.id)));
+  for(const [label,control,old] of [['Année de saisine / exercice',sel,oldY],['Périmètre',cs,oldC]]){if([...control.options].some(o=>o.value===old))control.value=old;const lab=el('label',label,'field');lab.append(control);toolbar.append(lab);}
+  shell.append(toolbar);
+  const nav=el('nav',undefined,'pilotage-tabs');nav.setAttribute('aria-label','Rubriques statistiques');
+  for(const [k,l] of sections){const b=el('button',l,'pilotage-tab');b.type='button';b.dataset.pilotageGroup=k;b.addEventListener('click',()=>{which=k;draw();});nav.append(b);}shell.append(nav);
+  const exports=el('div',undefined,'pilotage-exports'),scope=el('select');scope.dataset.pilotageExportScope='';scope.add(new Option('Rapport complet','all'));scope.add(new Option('Rubrique / profil affiché','current'));scope.value=oldExport;const scopeLabel=el('label','Périmètre de l’export','field');scopeLabel.append(scope);
+  const excel=el('button','Exporter Excel (.xlsx)','btn btn-light'),ppt=el('button','Exporter PowerPoint (.pptx)','btn btn-light');for(const b of [excel,ppt])b.type='button';exports.append(scopeLabel,excel,ppt);shell.append(exports);
+  const msg=el('p','','pilotage-message');msg.setAttribute('role','status');shell.append(msg);
+  const body=el('div',undefined,'pilotage-body');shell.append(body);let current=null,complete=null;
+  function tablePanel(t,chart=true){
+   const panel=el('section',undefined,'pilotage-card');panel.append(el('h4',t.title));
+   if(!t.rows.length){panel.append(el('p','Aucune donnée renseignée pour cette ventilation.','pilotage-empty'));return panel;}
+   if(t.rows.length===1&&t.rows[0][1]===MASK&&t.rows[0][0]==='Distribution masquée'){panel.append(el('p','Distribution masquée','pilotage-empty'));return panel;}
+   const scroll=el('div',undefined,'pilotage-table-scroll'),tbl=el('table',undefined,'pilotage-table'),head=el('thead'),tr=el('tr');for(const h of t.headers)tr.append(el('th',h));head.append(tr);tbl.append(head);
+   const tb=el('tbody'),max=Math.max(1,...t.rows.map(r=>typeof r[1]==='number'?r[1]:0));
+   for(const [label,v] of t.rows){const row=el('tr'),td=el('td',label),value=el('td',v===null||typeof v==='string'?'—':fmt(v));if(v===null||typeof v==='string'){value.className='pilotage-muted';value.textContent=fmt(v);value.title=fmt(v);}if(chart&&typeof v==='number'&&v>0){const track=el('div',undefined,'pilotage-track'),bar=el('div');bar.style.width=(v/max*100)+'%';track.setAttribute('aria-hidden','true');track.append(bar);td.append(track);}row.append(td,value);tb.append(row);}
+   tbl.append(tb);scroll.append(tbl);panel.append(scroll);return panel;
+  }
+  function cards(data,keys){const grid=el('div',undefined,'pilotage-kpis');for(const k of keys){const v=data.totals[k],card=el('div',undefined,'pilotage-kpi');card.append(el('span',labels[k]),el('strong',v===null||typeof v==='string'?'—':fmt(v),v===null?'pilotage-muted':'pilotage-number'));if(v===null){card.append(el('small','Indisponible'));}grid.append(card);}return grid;}
+  function group(title,desc){const node=el('section',undefined,'pilotage-section');node.append(el('h3',title));if(desc)node.append(el('p',desc,'pilotage-subtitle'));body.append(node);return node;}
+  function panels(parent,ts,chart=true){const grid=el('div',undefined,'pilotage-panels');for(const t of ts)grid.append(tablePanel(t,chart));parent.append(grid);}
+  function makeTable(title,rows){return {title,headers:['Indicateur / modalité','Valeur'],rows};}
+  function draw(){
+   body.replaceChildren();msg.textContent='';current=complete=null;excel.disabled=ppt.disabled=true;
+   for(const b of nav.children)b.setAttribute('aria-pressed',String(b.dataset.pilotageGroup===which));
+   try{
+    const subset=cs.value?cells.filter(c=>String(c.id)===cs.value):cells;
+    const data=aggregate(subset,sel.value),all=tables(data),activity=all[0];const policyLabel=data.policy.threshold?'Protection active · seuil '+data.policy.threshold:'Protection désactivée · TEST uniquement';
+    if(window.SigmaConventions){try{all.push(window.SigmaConventions.stats(subset));}catch(e){all.push({title:'Organisation — conventions (situation actuelle, hors filtre année)',headers:['Indicateur','Valeur'],rows:[['Données conventions',UNAVAILABLE]]});}}
+    const themeTables=all.filter(t=>[groupLabels.themes,groupLabels.criteria].includes(t.title));
+    const careTables=[makeTable('Accompagnement et traitement',activity.rows.slice(7)),...all.filter(t=>[groupLabels.orientations,groupLabels.aids,groupLabels.suites].includes(t.title))];
+    const orgTables=all.filter(t=>t.title.startsWith('Organisation')||t.title===groupLabels.composition);
+    let filtered=all;
+    const meta={version:'SIGMA '+VERSION,title:national?'Pilotage national VDHAS':'Pilotage de la cellule',scope:cs.selectedOptions[0].textContent,year:sel.value||'Toutes les années',note:note+' '+policyLabel+'.'};
+    complete={...meta,tables:all};
+    body.append(el('p',policyLabel+' · 0 = effectif nul ; masqué = protection ; indisponible = calcul non fiable ; non renseigné = aucune observation.','pilotage-legend'));
+    if(which==='all'){
+     const overview=group('Activité en un coup d’œil','État actuel des signalements reçus sur le périmètre sélectionné.');overview.append(cards(data,['total','new','active','closed','archived']));
+     const charts=group('Principales répartitions','Nombre de dossiers ; les thèmes peuvent se cumuler.');
+     panels(charts,[makeTable('État des dossiers',['new','active','closed'].map(k=>[labels[k],data.totals[k]===null?UNAVAILABLE:data.totals[k]])),themeTables[0]]);
+     const follow=group('Prise en charge','Indicateurs clés du traitement des signalements.');follow.append(cards(data,['withInterview','orientations','approved','transmitted']));
+     filtered=[makeTable('Activité en un coup d’œil',activity.rows.slice(0,5)),makeTable('État des dossiers',['new','active','closed'].map(k=>[labels[k],data.totals[k]===null?UNAVAILABLE:data.totals[k]])),themeTables[0],makeTable('Prise en charge',['withInterview','orientations','approved','transmitted'].map(k=>[labels[k],data.totals[k]===null?UNAVAILABLE:data.totals[k]]))];
+    }else if(which==='activity'){
+     const a=group('Activité consolidée','Suivi des dossiers et de leur état actuel.');a.append(cards(data,['total','new','active','closed','archived']));
+     const t=makeTable('Activité détaillée',activity.rows.slice(5));panels(a,[makeTable('État des dossiers',['new','active','closed'].map(k=>[labels[k],data.totals[k]===null?UNAVAILABLE:data.totals[k]])),t],false);filtered=[makeTable('Activité consolidée',activity.rows.slice(0,5)),t];
+    }else if(which==='themes'){
+     panels(group('Faits et discriminations','Dossiers distincts par thème ou critère ; un dossier peut apparaître dans plusieurs modalités.'),themeTables);filtered=themeTables;
+    }else if(which==='persons'){
+     const a=group('Personnes concernées','Sélectionnez un rôle pour consulter ses ventilations.');const nav2=el('nav',undefined,'pilotage-role-tabs');nav2.setAttribute('aria-label','Rôle de la personne');
+     for(const r of roles){const b=el('button',r,'pilotage-tab');b.type='button';b.dataset.pilotageRole=r;b.setAttribute('aria-pressed',String(r===role));b.addEventListener('click',()=>{role=r;draw();Array.from(body.querySelectorAll('[data-pilotage-role]')).find(x=>x.dataset.pilotageRole===role)?.focus();});nav2.append(b);}a.append(nav2);
+     filtered=all.filter(t=>t.title.startsWith(role+' / '));panels(a,filtered);
+    }else if(which==='care'){
+     const a=group('Accompagnement et suites','Entretiens, actions réalisées, rapports et suites données.');a.append(cards(data,['withInterview','interviews','orientations','aids']));const careGrid=el('div',undefined,'pilotage-panels');careTables.forEach((t,i)=>careGrid.append(tablePanel(t,i!==0)));a.append(careGrid);filtered=careTables;
+    }else if(which==='org'){
+     panels(group('Organisation des cellules','Fiches par exercice et composition estimée. Les conventions décrivent la situation actuelle, indépendamment de l’année choisie.'),orgTables);filtered=orgTables;
+    }
+    current={...meta,tables:filtered};excel.disabled=ppt.disabled=false;
+   }catch(e){body.append(el('p','Pilotage indisponible : '+String(e.message||e),'pilotage-empty'));}
+  }
+  for(const input of [sel,cs])input.addEventListener('change',draw);
+  for(const [btn,ext] of [[excel,'xlsx'],[ppt,'pptx']])btn.addEventListener('click',()=>{try{const model=scope.value==='all'?complete:current;if(!model)throw Error('Aucun agrégat disponible.');if(!window.SigmaPilotageExport)throw Error('Module d’export indisponible.');window.SigmaPilotageExport.download(model,ext);msg.textContent='Export préparé : '+scope.selectedOptions[0].textContent+'.';}catch(e){msg.textContent='Export impossible : '+String(e.message||e);}});
+  draw();
+ }catch(e){shell.append(el('p','Pilotage indisponible : '+String(e.message||e),'pilotage-empty'));}
+}
+return Object.freeze({aggregate,tables,dashboard,metrics,groups,note,policyOf});});

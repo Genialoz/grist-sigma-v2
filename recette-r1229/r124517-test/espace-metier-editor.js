@@ -1,0 +1,1625 @@
+'use strict';(function(){
+const C=window.SigmaEspaceCore,E=window.SigmaEntretiensCore,$=id=>document.getElementById(id);
+const state={dossiers:null,entretiens:null,cr:null,rapports:null,rc:null,rcCibles:null,rcDemandes:null,cellules:null,habilitations:null,affectations:null,rdv:null,rdvHist:null,faits:null,discriminations:null,rcHabilitations:null,habJournal:null,adminsCentraux:null,dossierPartages:null},ui={busy:false,tab:'accueil',selected:null,report:null,detailTab:"synthese",document:null,centralAllowed:false,techOwner:false};
+const METIER_TABLES={transferProofs:'SIGMA_V2_TRANSFERTS_PREUVES_TEST',transferRequests:'SIGMA_V2_TRANSFERTS_DEMANDES_TEST',entites:'SIGMA_ENTITES',cellules:'SIGMA_CELLULES',habilitations:'SIGMA_V2_EC_HABILITATIONS_TEST',affectations:'SIGMA_V2_AFFECTATIONS_TEST',rdv:'SIGMA_V2_RENDEZ_VOUS_TEST',rdvHist:'SIGMA_V2_RDV_HISTORIQUE_TEST',faits:'SIGMA_V2_FAITS_TEST',discriminations:'SIGMA_V2_FAITS_DISCRIMINATION_TEST',rcHabilitations:'SIGMA_V2_RC_HABILITATIONS_TEST',habJournal:'SIGMA_V2_HABILITATIONS_JOURNAL_TEST',corrections:'SIGMA_V2_DOSSIERS_HISTORIQUE_TEST',membres:'SIGMA_MEMBRES_CELLULE',membresHist:'SIGMA_V2_MEMBRES_HISTORIQUE_TEST'};
+const DOSSIER_PARTAGES_TABLE='SIGMA_V2_DOSSIERS_PARTAGES_TEST';
+const CENTRAL_ACCESS_TABLE='SIGMA_V2_UI_ACCES_CENTRAL_TEST';
+const CENTRAL_ADMINS_TABLE='SIGMA_V2_ADMINS_CENTRAUX_TEST';
+const CELL_ARCHIVE_FIELD='Archivee';
+const CELL_DELETE=window.SigmaCellulesSuppression;
+const cellActive=c=>c&&c[CELL_ARCHIVE_FIELD]!==true;
+const SIGMA_FAITS_TABLE='SIGMA_V2_FAITS_TEST';
+const SIGMA_DISCRIMINATION_TABLE='SIGMA_V2_FAITS_DISCRIMINATION_TEST';
+const MOTIFS=Object.freeze(['Violences physiques','Violences verbales','Discrimination','Harcèlement moral','Agissement sexiste','Violences sexuelles','Violences intrafamiliales','Non précisé','Hors champ']);
+const CRITERES=Object.freeze(['Origine','Sexe','Situation de famille','Grossesse','Apparence physique','Situation économique','État de santé','Handicap','Orientation sexuelle','Identité de genre','Âge','Activités syndicales','Appartenance ethnique','Prétendue race','Religion','Lanceur d’alerte']);
+const RC_TABLES={cibles:"SIGMA_V2_RC_AFFECTATIONS_CIBLES_TEST",demandes:"SIGMA_V2_RC_AFFECTATIONS_DEMANDES_TEST"};
+const val=(v,def='—')=>v===null||v===undefined||v===''?def:String(v);
+function set(el,s){el.textContent=String(s??'');return el;}
+function node(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)set(e,text);return e;}
+function status(msg,error=false){set($('status'),msg);$('status').className='status'+(error?' error':'');}
+function empty(parent,message){parent.appendChild(node('div','empty',message));}
+function chip(s){const a=node('span','chip',s);if(s==='Nouveau')a.classList.add('st-new');else if(s==='En cours')a.classList.add('st-progress');else if(s==='Clôturé')a.classList.add('st-closed');return a;}
+function item(title,desc,badge,action){const el=document.createElement(action?'button':'div');el.className='record'+(action?' actionable':'');if(action){el.type='button';el.addEventListener('click',action);}const left=node('span','record-main');left.append(node('strong',null,title),node('small',null,desc));el.append(left);if(badge){const right=node('span','record-aside');right.append(chip(badge));el.append(right);}return el;}
+function count(data,key){return Array.isArray(data[key])?String(data[key].length):'—';}
+function metric(title,count,detail){const el=node('div','metric');el.append(node('span','label',title),node('strong',null,count),node('small',null,detail));return el;}
+// Navigation visuelle uniquement : les ACL restent la source des droits.
+function syncNavGroups(){
+ for(const group of document.querySelectorAll('#nav .nav-group')){
+  const visible=[...group.querySelectorAll('[data-tab]')].filter(b=>!b.hidden);
+  group.hidden=!visible.length;
+ }
+}
+function roleNavigation(){
+ // R12.8 : priorité au profil central dans cet espace ; aucune rubrique de traitement.
+ // Ce choix d'interface ne modifie pas les droits serveur Grist.
+ if(ui.techOwner===true||ui.centralAllowed===true)return {accueil:false,nouveau:false,dossiers:false,agenda:false,taches:false,entretiens:false,cr:false,rapports:false,'validation-rc':false,'correction-rapport':false,rc:false,pilotage:false,'gestion-ec':false,'gestion-at':false,organisation:false,composition:false,administration:ui.centralAllowed===true,'archives-central':ui.centralAllowed===true,'pilotage-national':ui.centralAllowed===true,'stats-param':ui.centralAllowed===true,conventions:ui.centralAllowed===true&&ui.techOwner!==true,'documents-dossiers':false,'documents-admin':ui.centralAllowed===true&&ui.techOwner!==true};
+ const cells=Array.isArray(state.cellules)?state.cellules:[];
+ const personal=shareIdentity();
+ const ec=cells.some(c=>cellActive(c)&&c.Composition_Lecture_UI_ACL===true&&personal&&shareEmails(c.EC_Emails_ACL).includes(personal));
+ const rc=managedRcCells().length>0;
+ // R12.13 : masquer le module de synthèse TEST tant qu’aucune synthèse identifiée n’est disponible.
+ const create=!!authorizedEcCells()?.length;
+ // R12.9 : le RC peut aussi être référent de ses propres signalements.
+ // Le droit de création exposé par Grist suffit à ouvrir les listes, même vides.
+ const readable=create||ec||(Array.isArray(state.dossiers)&&state.dossiers.length>0);
+ return {accueil:true,nouveau:create,dossiers:readable,agenda:readable,taches:readable,entretiens:readable,cr:readable,rapports:readable,'validation-rc':rc,'correction-rapport':create||ec||(rc&&readable),pilotage:rc,rc:rc&&Array.isArray(state.rc)&&state.rc.some(r=>String(r?.Cellule_Code||'').trim().length>0), 'gestion-ec':rc,'gestion-at':rc,organisation:orgCells().length>0,conventions:orgCells().length>0,composition:compositionCells().length>0,administration:ui.centralAllowed,'documents-dossiers':readable||rc,'documents-admin':rc};
+}
+function refreshRoleNavigation(){
+ const allowed=roleNavigation();if(!allowed['gestion-at']||$('at-gestion-root')?._atKey!==JSON.stringify([shareIdentity(),managedRcCells().map(c=>c.id)]))window.SigmaATGestion?.clear($('at-gestion-root'));
+ for(const b of document.querySelectorAll('#nav [data-tab], [data-goto]')){
+  const ok=allowed[b.dataset.tab||b.dataset.goto]===true;b.hidden=!ok;b.disabled=!ok;b.setAttribute('aria-hidden',String(!ok));
+ }
+ syncNavGroups();
+ for(const id of ['home-rc-review-list','rc-review-list','home-report-correction-list','report-correction-list'])$(id)?.replaceChildren();
+ for(const id of ['home-rc-review-count','rc-review-count','rc-review-nav-count','home-report-correction-count','report-correction-count','report-correction-nav-count']){const el=$(id);if(el)set(el,'');}
+ for(const id of ['home-rc-review','home-report-correction']){const panel=$(id);if(panel)panel.hidden=true;}
+ if(!allowed[ui.tab]){conventionsController?.clear();clearDrafts();resetRdv();$('new-person-list').replaceChildren();$('new-person-block').open=false;orgClear();closeComposition();ui.selected=null;ui.report=null;$('dossier-detail').hidden=true;const next=allowed.administration?'administration':'accueil';ui.tab=next;nav(next);}
+}
+// R12.7 — compare les valeurs réellement affichées, après préremplissage.
+function formSnapshot(root){return JSON.stringify([...root.querySelectorAll('input,select,textarea')].filter(e=>!['button','submit','reset','hidden','file'].includes(e.type)).map(e=>[e.id||e.name||'',e.type,e.type==='checkbox'||e.type==='radio'?Boolean(e.checked):e.multiple?[...e.selectedOptions].map(o=>o.value):e.value]));}
+function formChanged(edit,root){return Boolean(edit&&typeof edit.uiBaseline==='string'&&formSnapshot(root)!==edit.uiBaseline);}
+function orgChanged(){return formChanged(orgEdit,$('org-fields'));}
+function compositionChanged(){return formChanged(compositionEdit,$('composition-fields'));}
+function personChanged(){return formChanged(personEdit,$('person-fields'));}
+function confirmDiscard(changed,message='Abandonner les modifications non enregistrées ?'){return !changed||confirm(message);}
+let conventionsController=null;
+function nav(tab){if(roleNavigation()[tab]!==true)return;const target=document.querySelector('#nav [data-tab="'+tab+'"]');if(!target||target.hidden||target.disabled)return;if(tab===ui.tab&&['organisation','composition','conventions'].includes(tab))return;if(ui.tab==='conventions'&&tab!=='conventions'){if(conventionsController?.busy()||!confirmDiscard(conventionsController?.dirty()))return;conventionsController?.clear();}if(ui.tab==='nouveau'&&tab!=='nouveau'&&$('new-person-list').children.length){if(ui.busy||!confirm('Abandonner les fiches personnes non enregistrées ?'))return;$('new-person-list').replaceChildren();$('new-person-block').open=false;}if(ui.tab==='organisation'&&tab!=='organisation'){if(ui.busy)return;if(!confirmDiscard(orgChanged(),'Quitter la fiche d’organisation ? Les modifications non enregistrées seront perdues.'))return;orgClear();}if(tab!=='dossiers'){clearPersons();orientationsUI?.clear();}if(ui.tab==='composition'&&tab!=='composition'&&(ui.busy||!confirmDiscard(compositionChanged(),'Abandonner les modifications de la fiche membre ?')))return;if(ui.tab==='composition'&&tab!=='composition')closeComposition();if(tab==='administration'&&!ui.centralAllowed){status('Rubrique réservée à l’administration centrale. Accès non autorisé.',true);return;}ui.tab=tab;const group=target.closest('.nav-group');if(group)group.open=true;for(const n of document.querySelectorAll('[data-tab]')){const active=n.dataset.tab===tab;n.classList.toggle('active',active);if(active)n.setAttribute('aria-current','page');else n.removeAttribute('aria-current');}for(const sec of document.querySelectorAll('.tab'))sec.hidden=sec.id!=='tab-'+tab;const names={'documents-dossiers':['Documents des dossiers','Pièces et échanges expressément autorisés'], 'documents-admin':['Échanges administratifs','Documents d’organisation, conventions, bilans et consignes'],conventions:['Conventions et mutualisation','Recensement, échéances et historique'],organisation:['Fiche d’organisation','Organisation annuelle de la cellule'],composition:['Composition de ma cellule','Membres, fonctions, moyens et formations'],accueil:['Vue d’ensemble','Synthèse des informations accessibles'],pilotage:['Tableau de bord','Indicateurs de la cellule autorisée'],rc:['Supervision RC','Synthèse non nominative de la cellule autorisée'],administration:['Administration centrale','Structures, cellules d’écoute et responsables'], 'archives-central':['Archivage et conservation','Politique annuelle, échéances et désarchivage'], 'pilotage-national':['Tableau de bord national','Indicateurs agrégés par année et par cellule'], 'stats-param':['Paramétrage statistique','Confidentialité des indicateurs et exports'], 'gestion-at':['Autorités de traitement','Habilitations et historique des destinataires de votre cellule'],'gestion-ec':['Gestion des écoutants','Habiliter les EC dans les cellules déléguées · RC'],dossiers:['Dossiers','Consultation des dossiers et de leurs éléments liés'],entretiens:['Entretiens','Créer et consulter les entretiens'],cr:['Comptes rendus','Consulter et préparer les versions accessibles'],rapports:['Rapports','Consulter et préparer les versions accessibles'],'validation-rc':['Rapports à valider','Versions soumises à votre décision de responsable de cellule'],'correction-rapport':['Rapports à corriger','Dernières versions à reprendre sur vos dossiers en tant que référent'],nouveau:['Nouveau signalement','Création RC ou EC : attribution par formule Grist'],taches:['Mes tâches','Actions et suivi des comptes rendus et rapports accessibles'],agenda:['Mon agenda','Rendez-vous liés aux dossiers autorisés']};set($('page-title'),names[tab][0]);set($('page-subtitle'),names[tab][1]);render();}
+// V2.7.0 : administration centrale pour Owner technique ou administrateurs
+// métier explicitement habilités. Les ACL Grist restent la seule autorité.
+function refreshCentralNavigation(){
+ const allowed=ui.centralAllowed===true;
+ for(const el of document.querySelectorAll('[data-tab="administration"], [data-goto="administration"]')){
+   el.hidden=!allowed;
+   el.disabled=!allowed;
+   el.setAttribute('aria-hidden',String(!allowed));
+ }
+ if(!allowed){resetCentralEntite();resetCentralCelluleEditor();$('tab-administration').hidden=true;for(const key of ['archives-central','pilotage-national','stats-param']){$('tab-'+key).hidden=true;}for(const id of ['central-archives','central-pilotage','central-stats-param']){const root=$(id);if(root){const fresh=root.cloneNode(false);root.replaceWith(fresh);}}if(['administration','archives-central','pilotage-national','stats-param'].includes(ui.tab))nav('accueil');}
+}
+// V2.8.0.4.4 : marqueurs de lecture filtrés par ACL, jamais une autorisation serveur.
+const ownDossier=d=>Boolean(d&&(d.Referent_UI_ACL===true||ui.techOwner===true));
+const manageDossier=d=>Boolean(d&&(ui.techOwner===true||d.Gestion_UI_ACL===true));
+const collaborateDossier=d=>Boolean(d&&d.Collaboration_UI_ACL===true&&shareIdentity()&&shareEmails(d.Partages_Collaboration_Effective_ACL).includes(shareIdentity()));
+// Separate activity rights from general dossier management.
+const activityWritable=d=>Boolean(d&&['Nouveau','En cours'].includes(d.Statut)&&!d.Date_Cloture&&(manageDossier(d)||Boolean(collaborateDossier(d)&&initialWritable(d))));
+const documentWritable=d=>activityWritable(d);
+function documentSeriesWritable(d,rows,key,id){if(key==='Dossier')return !ui.techOwner&&!ui.centralAllowed&&!!window.SigmaRapportsCore?.canCreateVersion(d,rows,shareIdentity());if(!documentWritable(d)||!Array.isArray(rows))return false;if(key==='Entretien'&&!window.SigmaParcoursMetier?.crWritable((state.entretiens||[]).find(e=>sameId(e.id,id))))return false;if(manageDossier(d))return true;const series=rows.filter(r=>sameId(r[key],id)).sort((a,b)=>Number(b.Version)-Number(a.Version));return !series.length||series[0].Etat==='Brouillon';}
+const selectedDossier=()=> (state.dossiers||[]).find(d=>Number(d.id)===Number(ui.selected));
+const dossierById=id=>(state.dossiers||[]).find(d=>Number(d.id)===Number(id));
+function childLabel(r,fallback){return typeof r?.Identifiant_Metier==='string'&&r.Identifiant_Metier.startsWith('SIG-')?r.Identifiant_Metier:fallback;}
+function dossierLabel(id){return C.dossierLabel(dossierById(id)||id);}
+function rcDossier(d){return C.rcDossier(d,shareIdentity());}
+function dossierScope(d){const scope=$('dossier-scope').value;return C.dossierScope(d,scope,shareIdentity(),ownDossier(d),scope==='sent'&&shareRows(d).length>0);}
+function searchOptions(){return {term:$('search').value,status:$('status-filter').value,dateField:$('search-date-field').value,start:$('search-start').value,end:$('search-end').value,cell:$('search-cell').value,ec:$('search-ec').value,motifs:[...$('search-motifs').querySelectorAll('input:checked')].map(x=>x.value),criteres:[...$('search-criteres').querySelectorAll('input:checked')].map(x=>x.value),mode:$('search-mode').value,sort:$('search-sort').value};}
+function visibleDossiers(){if(!Array.isArray(state.dossiers))return null;const f=searchOptions(),S=window.SigmaDossierRecherche;const warning=$('search-warning');set(warning,'');if(!S){set(warning,'Module de recherche indisponible. Actualisez le widget.');return [];}if(f.start&&f.end&&f.start>f.end){set(warning,'La date de début doit précéder la date de fin.');return [];}if((f.motifs.length||f.criteres.length)&&!Array.isArray(state.faits)||f.criteres.length&&!Array.isArray(state.discriminations)){set(warning,'Données nécessaires au filtre indisponibles ou non autorisées.');return [];}return dossierProgressSearch(state.dossiers.filter(dossierScope).filter(d=>dossierCategoryMatches(d,dossierCategoryValue())&&window.SigmaArchives.matches(d,dossierCategoryValue(),$('archive-year').value)),f,S);}
+function refreshSearchOptions(){const ds=Array.isArray(state.dossiers)?state.dossiers:[];for(const [id,values] of [['search-cell',[...new Set(ds.map(d=>Number(d.Cellule)).filter(n=>n>0))].map(n=>[String(n),String((state.cellules||[]).find(c=>Number(c.id)===n)?.Nom||'Cellule '+n)])],['search-ec',[...new Set(ds.map(d=>d.EC_Email).filter(x=>typeof x==='string'&&x))].map(x=>[x,x])]]){const el=$(id),prior=el.value;el.replaceChildren(new Option(id==='search-cell'?'Toutes':'Tous',''));for(const [v,l] of values.sort((a,b)=>a[1].localeCompare(b[1],'fr')))el.add(new Option(l,v));if([...el.options].some(o=>o.value===prior))el.value=prior;}}
+function initDossierSearch(){$('archive-year').addEventListener('change',renderDossiers);for(const b of document.querySelectorAll('[data-dossier-category]'))b.addEventListener('click',()=>{$('dossier-category').value=b.dataset.dossierCategory;$('status-filter').value='';renderDossiers();});$('dossier-category')?.addEventListener('change',()=>{$('status-filter').value='';renderDossiers();});for(const [id,values] of [['search-motifs',MOTIFS],['search-criteres',CRITERES]]){for(const v of values){const l=node('label','check-option'),i=document.createElement('input');i.type='checkbox';i.value=v;l.append(i,node('span',null,v));$(id).append(l);}$(id).addEventListener('change',renderDossiers);}for(const id of ['search-date-field','search-cell','search-ec','search-mode','search-sort'])$(id).addEventListener('change',renderDossiers);for(const id of ['search-start','search-end'])$(id).addEventListener('change',()=>{$('search-period').value='';renderDossiers();});$('search-period').addEventListener('change',()=>{const S=window.SigmaDossierRecherche;if(!S)return;const [a,b]=S.period($('search-period').value);$('search-start').value=a;$('search-end').value=b;renderDossiers();});$('search-reset').addEventListener('click',()=>{for(const id of ['search','status-filter','search-period','search-start','search-end','search-cell','search-ec'])$(id).value='';$('search-date-field').value='Date_Creation';$('search-mode').value='any';$('search-sort').value='recent';for(const i of document.querySelectorAll('#search-motifs input,#search-criteres input'))i.checked=false;renderDossiers();});}
+
+// V2.8.0.8 — consultation par défaut, état de saisie local à l’interface.
+const editorSpecs = {
+ 'quick-entretien':['Entretien avec compte rendu','quick-e-date'],
+ 'quick-cr':['Rédiger un compte rendu','quick-cr-entretien'],
+ 'quick-report':['Rédiger un rapport','quick-r-title'],
+ 'dossier-share-form':['Créer un partage','dossier-share-email'],
+ 'rdv-form':['Planifier un rendez-vous','rdv-debut'],
+ 'transfer-form':['Demander un transfert','transfer-cible']
+};
+const openedEditors=new Set(), dirtyEditors=new Set();
+function editorAllowed(id){
+ const d=selectedDossier();
+ if(!quickEnabled())return false;
+ if(id==='transfer-form')return transferAvailable(d);
+ if(id==='rdv-form')return Array.isArray(state.rdv)&&Array.isArray(state.rdvHist)&&(ui.tab==='dossiers'?activityWritable(d):(state.dossiers||[]).some(activityWritable));
+ if(id==='quick-entretien')return activityWritable(d)&&E.canCreateEntretien(d)&&Array.isArray(state.entretiens)&&Array.isArray(state.cr);
+ if(id==='quick-cr')return documentWritable(d)&&Array.isArray(state.cr)&&Array.isArray(state.entretiens)&&state.entretiens.some(e=>sameId(e.Dossier,d?.id)&&documentSeriesWritable(d,state.cr,'Entretien',e.id));
+ if(id==='quick-report')return documentSeriesWritable(d,state.rapports,'Dossier',d?.id)&&Boolean(window.SIGMA_RAPPORTS_CONFIG?.TEST_WRITES_ENABLED&&window.SigmaRapportsCore);
+ return manageDossier(d)&&Array.isArray(state.dossierPartages)&&shareCandidates(d)!==null;
+}
+let combinedEntretien=true;
+function setEntretienMode(withCR){combinedEntretien=withCR;const box=$('quick-e-cr-box'),text=$('quick-e-cr-text');box.hidden=!withCR;text.required=withCR;text.disabled=!withCR; if(!withCR){text.value='';draftController?.leave();draftPanel('quick-entretien',null);}set($('quick-e-save'),withCR?'Enregistrer l’entretien et le compte rendu':'Enregistrer l’entretien');}
+function syncEditors(){
+ for(const id of Object.keys(editorSpecs)){
+  const form=$(id),button=$('open-'+id);if(!form||!button)continue;
+  const allowed=editorAllowed(id);
+  if(!allowed&&openedEditors.has(id)){form.reset();if(id==='quick-entretien'){$('quick-e-rdv').value='';set($('quick-e-rdv-label'),'');}openedEditors.delete(id);dirtyEditors.delete(id);if(id==='rdv-form')ui.editRdv=null;}
+  const open=allowed&&openedEditors.has(id);
+  const panel=id==='rdv-form'?$('rdv-editor-panel'):form;
+  panel.classList.toggle('editor-collapsed',!open);
+  button.hidden=id==='quick-cr'||!allowed||open;button.disabled=ui.busy;if(id==='quick-entretien'&&$('open-entretien-seul')){$('open-entretien-seul').hidden=!allowed||open;$('open-entretien-seul').disabled=ui.busy;$('entretien-create-actions').hidden=!allowed||open||openedEditors.has('quick-cr');}
+  button.setAttribute('aria-expanded',String(open));
+  if(id==='rdv-form'){$('rdv-new-from-dossier').hidden=!allowed||open;}
+  const detail=({'quick-entretien':'entretiens','quick-cr':'cr','quick-report':'rapports'})[id];if(detail){const shortcut=document.querySelector('#dossier-quick-actions [data-detail-tab="'+detail+'"]');if(shortcut){shortcut.hidden=!allowed;shortcut.disabled=ui.busy;}}
+ }
+}
+function closeEditor(id,reset=true){if(id==='quick-report')reportEditBaseline=null;
+ if(['quick-cr','quick-report','quick-entretien'].includes(id))draftController?.leave();
+ openedEditors.delete(id);dirtyEditors.delete(id);
+ if(id==='quick-cr'){ui.crCopy=null;correctionContext(null);}if(reset)$(id).reset();if(id==='quick-entretien'){$('quick-e-rdv').value='';set($('quick-e-rdv-label'),'');}syncEditors();
+}
+// Initialise la rédaction à la demande : une erreur du composant ne bloque pas l’accueil.
+const documentEditorIds={'quick-entretien':'quick-e-cr-text','quick-cr':'quick-cr-texte','quick-report':'quick-r-text'};
+const initializedDocumentEditors=new Set();
+function ensureDocumentEditor(id){
+ const field=documentEditorIds[id];if(!field||initializedDocumentEditors.has(field))return true;
+ try{
+  if(typeof window.SigmaRedaction?.attach!=='function')throw Error('Module de rédaction indisponible');
+  window.SigmaRedaction.attach(field);
+  if(!$(field).classList.contains('sigma-storage'))throw Error('Initialisation incomplète');
+  initializedDocumentEditors.add(field);return true;
+ }catch(err){console.error('SIGMA : initialisation de la rédaction',err);status('L’éditeur de rédaction est indisponible. Actualisez SIGMA (Ctrl + F5). Les autres rubriques restent utilisables.',true);return false;}
+}
+// Brouillons V2.8.2.3 : référent habilité, séries existantes et nouveau couple entretien/CR.
+let draftController=null,draftTimer=null;
+function draftForm(){return openedEditors.has('quick-cr')?'quick-cr':openedEditors.has('quick-report')?'quick-report':openedEditors.has('quick-entretien')&&combinedEntretien?'quick-entretien':null;}
+function combinedMeta(){return JSON.stringify({date:$('quick-e-date').value,type:$('quick-e-type').value,modalite:$('quick-e-modalite').value,observation:$('quick-e-observation').value,rdv:Number($('quick-e-rdv').value||0)});}
+function draftContext(){
+ const id=draftForm(),d=selectedDossier(),email=d?.EC_Email;
+ // Gestion_UI_ACL est lisible uniquement par l’Owner et l’EC référent Editor habilité.
+ if(!id||!d||ui.techOwner||!email||(id==='quick-report'&&d.Rapport_Signe_Declarant===true)||d.Gestion_UI_ACL!==true||d.Referent_UI_ACL!==true||!initialWritable(d))return null;
+ if(id==='quick-entretien'){if(!activityWritable(d)||!documentWritable(d))return null;const meta=combinedMeta(),m=JSON.parse(meta);return {form:id,genre:'EntretienCR',dossier:Number(d.id),entretien:0,email,base:0,fingerprint:'nouvel-entretien',title:'',text:$('quick-e-cr-text').value,meta,changed:dirtyEditors.has(id)&&!!(m.date||m.modalite||m.observation||m.rdv||m.type!=='Premier entretien'||$('quick-e-cr-text').value.trim()),busy:ui.busy};}
+ const cr=id==='quick-cr',entretien=cr?Number($('quick-cr-entretien').value):0,series=cr?state.cr:state.rapports;
+ if(cr&&!(state.entretiens||[]).some(e=>sameId(e.id,entretien)&&sameId(e.Dossier,d.id)))return null;
+ if(!documentSeriesWritable(d,series,cr?'Entretien':'Dossier',cr?entretien:d.id))return null;
+ const core=cr?E:window.SigmaRapportsCore;if(!core)return null;const v=core.versionState(series,cr?entretien:d.id);
+ return {form:id,genre:cr?'CR':'Rapport',dossier:Number(d.id),entretien,email,base:v.nextVersion-1,fingerprint:v.fingerprint,title:cr?'':$('quick-r-title').value,text:$(cr?'quick-cr-texte':'quick-r-text').value,busy:ui.busy};
+}
+function draftPanel(form,info){
+ let p=$('draft-panel-'+form);if(!info){if(p)p.hidden=true;return;}
+ if(!p){p=node('div','draft-panel');p.id='draft-panel-'+form;const msg=node('p','hint');msg.setAttribute('role','status');p.append(msg);for(const [label,action] of [['Reprendre le brouillon','resume'],['Abandonner le brouillon','discard'],['Enregistrer le brouillon maintenant','saveNow']]){const b=node('button','btn btn-light',label);b.type='button';b.dataset.draftAction=action;b.addEventListener('click',()=>{if(!ui.busy)void draftController?.[action]();});p.append(b);}$(form).querySelector('h4').after(p);}
+ p.hidden=false;set(p.querySelector('p'),info.message);for(const b of p.querySelectorAll('button')){const a=b.dataset.draftAction;b.hidden=!(a==='resume'?info.restore:a==='discard'?info.discard:(info.save||info.failed));b.disabled=info.busy||ui.busy||!!info.failed;}
+}
+function draftAvailability(){
+ const form=draftForm();if(!form)return;
+ if(!draftController){draftPanel(form,{message:'Sauvegarde automatique indisponible : module non chargé. Actualisez SIGMA.'});return;}
+ if(form==='quick-report'&&(!draftContext()||selectedDossier()?.Rapport_Signe_Declarant===true)){draftPanel(form,{message:'Sauvegarde automatique non disponible pour ce rapport. Enregistrez une nouvelle version avant de quitter cette saisie.'});return;}if(!draftContext())draftPanel(form,{message:ui.techOwner?'Sauvegarde automatique réservée à l’EC référent (pas au compte technique Owner).': 'Sauvegarde automatique réservée à l’EC référent habilité en écriture, sur un entretien sélectionné ou un rapport accessible.'});
+}
+function startDraftController(){if(draftController||!window.SigmaBrouillons||!quickEnabled())return;try{draftController=window.SigmaBrouillons.create({context:draftContext,fetch:t=>grist.docApi.fetchTable(t),apply:a=>grist.docApi.applyUserActions(a),display:draftPanel,confirm:m=>window.confirm(m),onDiscard:c=>{if(c.form==='quick-entretien')closeEditor(c.form);},restore:(c,r)=>{if(c.form==='quick-entretien'){const m=window.SigmaBrouillons.metadata(r.Donnees_Entretien);if(!m)throw Error('Brouillon invalide');const linked=m.rdv?(state.rdv||[]).find(x=>sameId(x.id,m.rdv)):null;if(m.rdv&&!linkedRdvEligible(linked,selectedDossier(),state.entretiens)){if(!window.confirm('Le rendez-vous associé n’est plus disponible pour cet entretien. Reprendre les autres informations sans ce lien ?'))throw Error('Reprise annulée');m.rdv=0;}$('quick-e-date').value=m.date;$('quick-e-type').value=m.type;$('quick-e-modalite').value=m.modalite;$('quick-e-observation').value=m.observation;$('quick-e-rdv').value=m.rdv?String(m.rdv):'';set($('quick-e-rdv-label'),m.rdv&&linked?'Rendez-vous associé : '+childLabel(linked,'RDV #'+linked.id):'');$('quick-e-cr-text').value=r.Texte||'';dirtyEditors.add(c.form);return;}if(c.form==='quick-report')$('quick-r-title').value=r.Titre||'';$(c.form==='quick-cr'?'quick-cr-texte':'quick-r-text').value=r.Texte||'';dirtyEditors.add(c.form);}});draftTimer=setInterval(()=>{try{draftController.tick();draftAvailability();}catch(err){draftController.leave();const form=draftForm();if(form)draftPanel(form,{message:'Sauvegarde automatique indisponible : erreur de préparation. La saisie reste disponible.'});console.error('SIGMA : préparation des brouillons',err);}},500);}catch{draftController=null;}}
+async function draftFinalActions(form){return draftController?await draftController.finalize(form):[];}
+let reportEditBaseline=null;
+function openEditor(id,focus=true){
+ if(ui.busy||!editorAllowed(id)||!ensureDocumentEditor(id))return false;
+ if(id==='quick-report'&&!openedEditors.has(id)){const d=selectedDossier();reportEditBaseline={dossier:d.id,actor:shareIdentity(),fingerprint:window.SigmaRapportsCore.versionState(state.rapports,d.id).fingerprint};}openedEditors.add(id);if(id==='transfer-form')renderTransfer(selectedDossier());else if(id==='dossier-share-form')renderDossierPartages(selectedDossier());else if(id==='rdv-form')updateRdvSaveControl();else updateQuickControls();syncEditors();
+ if(id==='quick-entretien')setEntretienMode(true);if(['quick-cr','quick-report','quick-entretien'].includes(id)){startDraftController();draftAvailability();}
+ if(focus){$(id).scrollIntoView?.({block:'nearest'});$(editorSpecs[id][1]).focus();}return true;
+}
+function abandonEditors(){
+ if(ui.busy)return false;
+ if((dirtyEditors.size||hasDraft())&&!confirm('Abandonner les saisies non enregistrées ?'))return false;
+ clearDrafts();resetRdv();$('dossier-share-form').reset();syncEditors();return true;
+}
+function initEditors(){
+ // Tolérer un ancien HTML encore en cache sans interrompre l’initialisation.
+ if(!$('entretien-read-view')){const preview=node('div','entretien-read-view');preview.id='entretien-read-view';$('entretien-edit-form').before(preview);}
+ if(!$('entretien-modify')){const modify=node('button','btn btn-primary','Modifier l’entretien');modify.id='entretien-modify';modify.type='button';modify.hidden=true;$('entretien-edit-form').before(modify);}
+ $('entretien-modify').addEventListener('click',()=>{if(!entretienEdit||ui.busy)return;const r=(state.entretiens||[]).find(x=>sameId(x.id,entretienEdit.id)),d=dossierById(entretienEdit.dossier);if(!entretienWritable(r,d))return;$('entretien-read-view').hidden=true;$('entretien-edit-form').hidden=false;$('entretien-edit-fields').disabled=false;$('entretien-edit-save').hidden=false;$('entretien-modify').hidden=true;set($('entretien-feedback'),'Modifiez les champs puis enregistrez. Le dossier et les comptes rendus associés restent inchangés.');$('edit-e-date').focus();});
+ for(const [id,[label]] of Object.entries(editorSpecs)){
+  const form=$(id),button=$('open-'+id)||node('button','btn btn-primary editor-open','+ '+label);button.type='button';button.id='open-'+id;button.setAttribute('aria-controls',id);button.hidden=true;
+  const panel=id==='rdv-form'?$('rdv-editor-panel'):form;
+  if(id==='dossier-share-form')$('dossier-share-list').after(form);
+  panel.classList.add('editor-collapsed');
+  // Le bouton de l’agenda reste dans son conteneur lorsque le formulaire partagé change de rubrique.
+  if(id==='transfer-form')form.before(button);else if(id==='rdv-form')$('agenda-rdv-editor').before(button);else {const list=$({'quick-entretien':'dossier-entretiens','quick-cr':'dossier-cr','quick-report':'dossier-rapports','dossier-share-form':'dossier-share-list'}[id]);list.before(button);}
+  if(id==='quick-entretien'){const actions=node('div','entretien-create-actions');actions.id='entretien-create-actions';actions.hidden=true;button.before(actions);const primary=node('div','entretien-create-choice');primary.append(button,node('p','hint','Enregistrer l’entretien et rédiger immédiatement son compte rendu.'));const alone=node('button','btn btn-light','+ Entretien seul');alone.id='open-entretien-seul';alone.type='button';alone.hidden=true;const secondary=node('div','entretien-create-choice');secondary.append(alone,node('p','hint','Enregistrer l’entretien et rédiger son compte rendu ultérieurement.'));actions.append(primary,secondary);alone.addEventListener('click',()=>{if(openedEditors.size&&!abandonEditors())return;if(openEditor(id))setEntretienMode(false);});}
+  button.addEventListener('click',()=>{if(id==='rdv-form'){resetRdv();renderAgenda();}if(openedEditors.size&&!openedEditors.has(id)&&!abandonEditors())return;openEditor(id);});
+  const cancel=node('button','btn btn-light editor-cancel','Annuler');cancel.type='button';
+  if(id==='rdv-form'){$('rdv-reset').textContent='Annuler';}else{form.append(cancel);cancel.addEventListener('click',()=>{if(ui.busy||(dirtyEditors.has(id)&&!confirm((id==='quick-cr'||id==='quick-report'||(id==='quick-entretien'&&combinedEntretien))?'Fermer cette saisie ? Le brouillon déjà sauvegardé dans Grist sera conservé ; les dernières modifications non sauvegardées peuvent être perdues.':'Abandonner cette saisie ?')))return;closeEditor(id);if(id==='quick-cr'){ui.previousEntretien='';quickVersionHint();updateQuickControls();}if(id==='dossier-share-form')renderDossierPartages(selectedDossier());if(id==='quick-cr'){const target=$('dossier-entretiens').querySelector('details[open] summary')||$('dossier-entretiens').querySelector('summary');target?.focus();}else button.focus();});}
+  form.addEventListener('input',()=>{if(openedEditors.has(id))dirtyEditors.add(id);});
+  form.addEventListener('change',()=>{if(openedEditors.has(id))dirtyEditors.add(id);});
+ }
+ window.addEventListener('beforeunload',ev=>{if(dirtyEditors.size||orgChanged()||compositionChanged()||personChanged()){ev.preventDefault();ev.returnValue='';}});
+}
+
+function clearDrafts(){reportEditBaseline=null;ui.crCopy=null;correctionContext(null);draftController?.leave();$('quick-e-rdv').value='';set($('quick-e-rdv-label'),'');openedEditors.clear();dirtyEditors.clear();$('dossier-share-form').reset();clearPersons();for(const id of ['quick-entretien','quick-cr','quick-report','transfer-form'])$(id).reset();}
+function hasDraft(){return dirtyEditors.size>0||Boolean($('transfer-motif').value.trim());}
+function normalizeDetailTab(tab){return tab==='cr'?'entretiens':tab==='suivi'?'partages':tab;}
+let orientationsUI=null;
+function selectDetail(tab){tab=normalizeDetailTab(tab);if(tab!=='personnes')clearPersons();ui.detailTab=tab;for(const p of document.querySelectorAll('[data-detail-pane]'))p.hidden=p.dataset.detailPane!==tab;for(const b of document.querySelectorAll('nav [data-detail-tab]'))b.setAttribute('aria-pressed',String(b.dataset.detailTab===tab));if(tab==='personnes')loadPersons();if(tab==='orientations')orientationsUI?.load();else orientationsUI?.clear();}
+function showDossier(id,tab='synthese',discardConfirmed=false){if(roleNavigation().dossiers!==true)return false;tab=normalizeDetailTab(tab);const d=(state.dossiers||[]).find(x=>Number(x.id)===Number(id));if(!d||(ui.busy&&Number(ui.selected)!==Number(id)))return false;if(Number(ui.selected)===Number(id)&&ui.detailTab!==tab&&openedEditors.size&&!ui.busy){if(discardConfirmed){clearDrafts();resetRdv();}else if(!abandonEditors())return false;}if(Number(ui.selected)!==Number(id)){if(hasDraft()&&!discardConfirmed&&!confirm('Abandonner les saisies non enregistrées du dossier précédent ?'))return false;clearDrafts();resetRdv();$('dossier-share-form').reset();set($('dossier-share-message'),'');}ui.selected=d.id;ui.detailTab=tab; if(!dossierScope(d))$('dossier-scope').value=ownDossier(d)?'mine':rcDossier(d)?'rc':'received';const cat=$('dossier-category');if(cat&&!dossierCategoryMatches(d,cat.value)){cat.value=dossierCategory(d);$('status-filter').value='';}nav('dossiers');selectDetail(tab);$('dossier-detail').scrollIntoView?.({behavior:'smooth',block:'start'});return true;}
+// V2.6.5 — Affichage des prochains RDV, toujours limité aux dossiers accessibles.
+function renderUpcoming(){
+ const root=$('upcoming-rdv');root.replaceChildren();
+ if(!Array.isArray(state.dossiers)||!Array.isArray(state.rdv)){
+  empty(root,'Prochains rendez-vous indisponibles : vérifier les tables et les ACL.');return;
+ }
+ const now=Math.floor(Date.now()/1000);
+ const rows=sortRdv(state.rdv.filter(r=>appointmentAllowed(r)&&Number(r.Debut)>=now&&r.Statut!=='Annulé')).slice(0,5);
+ if(!rows.length){empty(root,'Aucun rendez-vous à venir accessible.');return;}
+ for(const r of rows){
+  root.append(item(formatRdv(r.Debut),dossierLabel(r.Dossier)+' · '+val(r.Modalite)+' · '+rdvTrace(r),val(r.Statut,'Prévu'),()=>{nav('agenda');$('agenda-date').value=localDate(rdvDate(r.Debut));renderAgenda();}));
+ }
+}
+// R12.15 — avancement métier calculé, sans écriture dans Statut ni ouverture de droits.
+function dossierProgress(d,data=state){
+ const unknown='Avancement indisponible';
+ if(!d)return unknown;
+ if(d.Statut==='Clôturé')return d.Type_Cloture==='Absence de réponse'?'Clôturé — absence de réponse':'Clôturé';
+ if(!['Nouveau','En cours'].includes(d.Statut)||d.Date_Cloture)return unknown;
+ if(!Array.isArray(data.entretiens))return unknown;
+ const es=data.entretiens.filter(e=>Number(e.Dossier)===Number(d.id));
+ if(es.some(e=>typeof e.Annule_ACL!=='boolean'))return unknown;
+ const active=es.filter(e=>e.Annule_ACL===false);
+ if(!active.length){if(!Array.isArray(data.rdv))return unknown;const rdv=data.rdv.filter(r=>Number(r.Dossier)===Number(d.id)&&r.Statut!=='Annulé');return rdv.some(r=>r.Statut==='Terminé')?'Entretien à enregistrer':rdv.length?'Rendez-vous planifié':d.Statut;}
+ const K=window.SigmaCRCorrection;
+ const phases=[];
+ for(const e of active){
+  // La preuve serveur est souveraine, y compris pour un RC ne lisant pas les décisions du déclarant.
+  if(e.Signature_Derniere_ACL===true){phases.push('Signé');continue;}
+  if(e.Signature_Derniere_ACL!==false||!K||![data.cr,data.crPublications,data.crDecisions].every(Array.isArray))return unknown;
+  let r;try{r=K.latest(data.cr,e.id);}catch{return unknown;}
+  if(!r){phases.push('Compte rendu à rédiger');continue;}
+  const info=K.decision(r,data.crPublications,data.crDecisions);
+  if(info.kind==='correction')phases.push('Correction du CR demandée');
+  else if(info.kind==='reprise')phases.push('Compte rendu à reprendre après transfert');
+  else if(info.kind==='unpublished'&&r.Etat==='Brouillon')phases.push('Compte rendu à transmettre');
+  else if(info.kind==='pending'){
+   const renewal=window.SigmaCRRenewal?.info(r,data.crPublications,data.crDecisions,data.crPreps,data.crRevocations);
+   const pub=data.crPublications.find(p=>p.Identifiant_Document===r.Identifiant_Metier);
+   phases.push(renewal?.suspended?'Accès suspendu — à renouveler':renewal?.kind==='expired'?'Accès expiré — sans réponse':pub?.Acces_Actif_ACL===true?'En attente de signature':'Accès inactif — à vérifier');
+  }else return unknown;
+ }
+ // Une action non terminée sur un entretien prime sur une ancienne signature.
+ for(const label of ['Correction du CR demandée','Compte rendu à reprendre après transfert','Accès suspendu — à renouveler','Accès expiré — sans réponse','Accès inactif — à vérifier','Compte rendu à rédiger','Compte rendu à transmettre','En attente de signature'])if(phases.includes(label))return label;
+ if(d.Signatures_Valides_ACL!==true)return unknown;
+ if(d.Levee_Anonymat_Confirmee_ACL===false)return 'CR signés — levée à confirmer';
+ if(d.Levee_Anonymat_Confirmee_ACL!==true||!Array.isArray(data.rapports))return unknown;
+ const R=window.SigmaCircuitRapport;
+ if(!R)return unknown;
+ let report;try{report=R.latest(data.rapports,d.id);}catch{return unknown;}
+ if(!report)return 'CR signés — rapport à préparer';
+ switch(report.Etat_Circuit_ACL){
+  case 'Brouillon':return shareEmails(d.RC_Acteurs_ACL).includes(report.Createur_Email)?'Rapport à valider directement (RC)':'Rapport à soumettre';
+  case 'À valider RC':return 'Rapport en attente de validation RC';
+  case 'Correction demandée':return 'Rapport à corriger';
+  case 'Validé RC':{
+   if(d.Rapport_Final_Valide_ACL!==true||Number(d.Rapport_Final_Valide_Id_ACL)!==report.id||!Array.isArray(data.atProgress))return unknown;
+   const tx=data.atProgress.filter(t=>t.Dossier===d.id);
+   if(!tx.length)return (d.Referent_UI_ACL===true&&d.Gestion_UI_ACL===true||window.SigmaRapportsCore?.rcWriter(d,shareIdentity()))?'Rapport validé — à transmettre':'Rapport validé — transmission non constatée';
+   if(tx.length!==1)return unknown;
+   const t=tx[0];
+   if(t.Mission_Terminee_ACL===true)return 'Rapport transmis — mission AT terminée';
+   if(t.Mission_Active_ACL===true)return 'Rapport transmis à l’AT';
+   return 'Transmission AT — accès suspendu';
+  }
+  default:return unknown;
+ }
+}
+// R12.18 — classement local, sans changement de statut ni des ACL.
+function dossierCategory(d){
+ if(d.Archivee_ACL===true)return 'archives';
+ if(d.Statut==='Clôturé')return 'closed';
+ const stage=dossierProgress(d);
+ if(['Rapport transmis à l’AT','Rapport transmis — mission AT terminée','Transmission AT — accès suspendu'].includes(stage))return 'transmitted';
+ return 'active';
+}
+function dossierCategoryMatches(d,category){return d.Archivee_ACL===true?category==='archives':category==='all'||dossierCategory(d)===category;}
+function dossierCategoryValue(){return $('dossier-category')?.value||'active';}
+function syncDossierCategoryCounts(){const sel=$('dossier-category');if(!sel)return;const rows=Array.isArray(state.dossiers)?state.dossiers.filter(dossierScope):null;const names={active:'À traiter',transmitted:'Transmis à l’AT',closed:'Clôturés',archives:'Archives',all:'Tous les dossiers'};for(const o of sel.options){const text=names[o.value]+' ('+(rows?rows.filter(d=>dossierCategoryMatches(d,o.value)).length:'—')+')';o.textContent=text;const b=document.querySelector('[data-dossier-category="'+o.value+'"]');if(b){set(b,text);b.setAttribute('aria-pressed',String(o.value===sel.value));b.classList.toggle('active',o.value===sel.value);}}}
+function dossierProgressStats(){if(!Array.isArray(state.dossiers))return null;const byStatus={};for(const d of state.dossiers){const s=dossierProgress(d);byStatus[s]=(byStatus[s]||0)+1;}return {total:state.dossiers.length,byStatus};}
+// Projection temporaire destinée exclusivement au filtre/tri, puis retour aux lignes originales.
+function dossierProgressSearch(rows,f,S){const originals=new Map(rows.map(d=>[d.id,d]));return S.search(rows.map(d=>({...d,Statut:dossierProgress(d)})),state.faits,state.discriminations,f,d=>dossierLabel(d.id)).map(d=>originals.get(d.id));}
+async function readATProgress(){
+ state.atProgress=null;
+ if(!Array.isArray(state.dossiers)||!state.dossiers.some(d=>d.Rapport_Final_Valide_ACL===true))return;
+ try{const raw=await grist.docApi.fetchTable('SIGMA_V2_AT_TRANSMISSIONS_TEST');const keys=['Dossier','Mission_Active_ACL','Mission_Terminee_ACL'];if(!Array.isArray(raw.id)||keys.some(k=>!Array.isArray(raw[k])||raw[k].length!==raw.id.length))return;const allowed=new Set(state.dossiers.map(d=>d.id));state.atProgress=C.rows(raw).filter(t=>allowed.has(t.Dossier)).map(t=>Object.fromEntries(keys.map(k=>[k,t[k]])));}catch{/* refus : état inconnu, aucun contournement */}
+}
+// R12.16 — file de validation RC : projection des données déjà autorisées par Grist.
+// Le circuit rapport relit les preuves et les droits avant toute décision ; aucun accès ajouté.
+function rcReviewQueue(){
+ if(ui.techOwner||ui.centralAllowed||!managedRcCells().length)return [];
+ const actor=shareIdentity(),M=window.SigmaCircuitRapport;
+ if(!actor||!M||!Array.isArray(state.dossiers)||!Array.isArray(state.rapports))return null;
+ const cells=new Set(managedRcCells().map(c=>c.id));
+ const result=[];
+ for(const d of state.dossiers){
+  if(!cells.has(d.Cellule)||!rcDossier(d)||!M.gate(d))continue;
+  let r;try{r=M.latest(state.rapports,d.id);}catch{return null;}
+  if(!r||r.Version_Courante_ACL!==true||!(r.Etat_Circuit_ACL===M.STATES.PENDING||(r.Etat_Circuit_ACL===M.STATES.DRAFT&&r.Createur_Email===actor&&shareEmails(d.RC_Acteurs_ACL).includes(actor))))continue;
+  if(typeof r.Createur_Email!=='string'||!validEmail(r.Createur_Email))continue;
+  result.push({d,r});
+ }
+ return result.sort((a,b)=>(Number(a.r.Date_Creation)||0)-(Number(b.r.Date_Creation)||0)||a.r.id-b.r.id);
+}
+function updateRcReviewNav(){const el=$('rc-review-nav-count');if(!el)return;const rows=rcReviewQueue();set(el,rows===null?'':rows.length?' ('+rows.length+')':'');}
+function renderRcReview(home=false){
+ const allowed=roleNavigation()['validation-rc']===true;
+ const panel=$('home-rc-review');if(home)panel.hidden=!allowed;
+ const list=$(home?'home-rc-review-list':'rc-review-list'),counter=$(home?'home-rc-review-count':'rc-review-count');
+ list.replaceChildren();set(counter,'');if(!allowed)return;
+ const rows=rcReviewQueue();
+ if(rows===null){set(counter,'Indisponible');empty(list,'Les données nécessaires à la validation sont indisponibles. Actualisez ou contactez votre gestionnaire.');return;}
+ set(counter,rows.length+' rapport(s) à valider');
+ if(!rows.length){empty(list,'Aucun rapport en attente de votre validation.');return;}
+ for(const {d,r} of (home?rows.slice(0,5):rows))list.append(item(dossierLabel(d.id)+' · '+val(r.Titre,'Rapport')+' · V'+r.Version,'Référent : '+val(d.EC_Email)+' · Création : '+traceDate(r.Date_Creation),r.Etat_Circuit_ACL==='Brouillon'?'Validation directe — mon rapport':r.Createur_Email===shareIdentity()?'À valider — mon rapport':'À valider RC',()=>{const fresh=rcReviewQueue();if(!fresh?.some(x=>x.r.id===r.id)){status('Ce rapport n’est plus en attente de votre validation. Actualisez.',true);return;}openDocument('rapports',r.id);}));
+ if(home&&rows.length>5)empty(list,'Les autres rapports sont disponibles dans la rubrique Rapports à valider.');
+}
+// R12.17 — file personnelle de correction : RC référent compris, aucune donnée supplémentaire.
+function reportCorrectionQueue(){
+ if(ui.techOwner||ui.centralAllowed||roleNavigation()['correction-rapport']!==true)return [];
+ const actor=shareIdentity(),M=window.SigmaCircuitRapport,R=window.SigmaRapportsCore;
+ if(!actor||!M||!R||!Array.isArray(state.dossiers)||!Array.isArray(state.rapports))return null;
+ const result=[];
+ for(const d of state.dossiers){
+  if(!(d.EC_Email===actor&&manageDossier(d)||R.rcWriter(d,actor))||d.EC_Habilite_ACL!==true||!['Nouveau','En cours'].includes(d.Statut)||d.Date_Cloture)continue;
+  let r;try{r=M.latest(state.rapports,d.id);}catch{return null;}
+  if(!r||r.Version_Courante_ACL!==true||r.Etat_Circuit_ACL!==M.STATES.REJECTED||!R.canCreateVersion(d,state.rapports,actor))continue;
+  result.push({d,r});
+ }
+ return result.sort((a,b)=>(Number(a.r.Date_Creation)||0)-(Number(b.r.Date_Creation)||0)||a.r.id-b.r.id);
+}
+function updateReportCorrectionNav(){const el=$('report-correction-nav-count');if(!el)return;const rows=reportCorrectionQueue();set(el,rows===null?'':rows.length?' ('+rows.length+')':'');}
+function renderReportCorrection(home=false){
+ const allowed=roleNavigation()['correction-rapport']===true;
+ const panel=$('home-report-correction');if(home)panel.hidden=!allowed;
+ const list=$(home?'home-report-correction-list':'report-correction-list'),counter=$(home?'home-report-correction-count':'report-correction-count');
+ list.replaceChildren();set(counter,'');if(!allowed)return;
+ const rows=reportCorrectionQueue();
+ if(rows===null){set(counter,'Indisponible');empty(list,'Les données de correction sont indisponibles. Actualisez ou contactez votre gestionnaire.');return;}
+ set(counter,rows.length+' rapport(s) à corriger');
+ if(!rows.length){empty(list,'Aucun rapport à corriger sur vos dossiers.');return;}
+ for(const {d,r} of (home?rows.slice(0,5):rows))list.append(item(dossierLabel(d.id)+' · '+val(r.Titre,'Rapport')+' · V'+r.Version,'Ouvrir le rapport pour consulter le motif et préparer une nouvelle version','Correction demandée',()=>{const fresh=reportCorrectionQueue();if(!fresh?.some(x=>x.r.id===r.id)){status('Ce rapport n’est plus à corriger ou n’est plus accessible. Actualisez.',true);return;}openDocument('rapports',r.id);}));
+ if(home&&rows.length>5)empty(list,'Les autres rapports sont disponibles dans la rubrique Rapports à corriger.');
+}
+function renderHome(){renderRcReview(true);renderReportCorrection(true);const allowed=roleNavigation();$('home-dossier-content').hidden=!allowed.dossiers;const any=Object.entries(allowed).some(([key,ok])=>key!=='accueil'&&ok);const message=$('home-profile-message');message.hidden=!!allowed.dossiers;set(message,any?'Sélectionnez une rubrique dans le menu de gauche.':'Aucune rubrique métier accessible. Contactez votre gestionnaire si nécessaire.');const m=$('metrics');m.replaceChildren();m.append(metric('Dossiers',count(state,'dossiers'),'Autorisés'),metric('Entretiens',count(state,'entretiens'),'Accessibles'),metric('Comptes rendus',count(state,'cr'),'Versions visibles'),metric('Rapports',count(state,'rapports'),'Internes visibles'));
+renderTaskHome();renderUpcoming();const recent=$('recent-dossiers');recent.replaceChildren();if(state.dossiers===null)empty(recent,'Table dossiers inaccessible : ne pas déduire le nombre de dossiers de la cellule.');else if(!state.dossiers.length)empty(recent,'Aucun dossier accessible.');else for(const d of C.sorted(state.dossiers).slice(0,6))recent.append(item(dossierLabel(d.id),'Canal : '+val(d.Canal)+' · EC : '+val(d.EC_Email,'Non affecté'),dossierProgress(d),()=>showDossier(d.id)));
+const area=$('status-stats');area.replaceChildren();const stats=dossierProgressStats();if(!stats){empty(area,'Statistiques indisponibles : accès à la table dossiers refusé.');return;}if(!stats.total){empty(area,'Aucune donnée accessible.');return;}for(const [key,value] of Object.entries(stats.byStatus)){const row=node('div','status-row');row.append(node('span',null,key));const bar=node('span','bar'),inner=document.createElement('i');inner.style.width=(100*value/stats.total)+'%';bar.append(inner);row.append(bar,node('span','value',value));area.append(row);}}
+function renderDossiers(){const scope=$('dossier-scope'),rc=scope.querySelector('option[value=rc]');const hasRc=(state.dossiers||[]).some(rcDossier);if(rc)rc.hidden=!hasRc;if(scope.value==='rc'&&!hasRc)scope.value='mine';if(hasRc&&!ui.techOwner&&scope.value==='mine'&&!(state.dossiers||[]).some(ownDossier))scope.value='rc';set($('dossier-scope-note'),scope.value==='rc'?'Dossiers sous votre responsabilité dont les signatures et la levée de l’anonymat permettent l’accès au contenu. '+(roleNavigation().rc?'La supervision avant levée reste dans la rubrique Supervision RC.':'La supervision non nominative avant levée reste à intégrer.'):scope.value==='sent'?'Dossiers dont vous avez préparé un partage, y compris les partages révoqués.':$('dossier-scope').value==='received'?'Dossiers partagés en consultation ou en collaboration, hors dossiers sous votre responsabilité RC.':'Dossiers dont vous êtes le référent (ou accessibles en tant qu’Owner).');syncDossierCategoryCounts();const year=$('archive-year'),priorYear=year.value; $('archive-year-label').hidden=dossierCategoryValue()!=='archives';year.replaceChildren(new Option('Toutes les années',''));for(const y of [...new Set((state.dossiers||[]).filter(d=>d.Archivee_ACL===true&&dossierScope(d)).map(window.SigmaArchives.yearOf))].filter(Boolean).sort((a,b)=>b-a))year.add(new Option(y,String(y)));if([...year.options].some(o=>o.value===priorYear))year.value=priorYear;const list=$('dossiers');list.replaceChildren();const rows=visibleDossiers();set($('dossier-counter'),rows===null?'Indisponible':rows.length+' dossier(s)');if(rows===null){empty(list,'Accès non autorisé à la table dossiers. Aucun contournement de la sécurité.');$('dossier-detail').hidden=true;return;}if(!rows.length)empty(list,'Aucun dossier pour ces critères.');for(const d of rows)list.append(item(dossierLabel(d.id),'Création : '+(d.Date_Creation?traceDate(d.Date_Creation):'Non tracée')+' · Saisine : '+C.formatDate(d.Date_Saisine)+' · Canal : '+val(d.Canal)+' · Référent : '+val(d.EC_Email,'Non affecté')+(manageDossier(d)?'':rcDossier(d)?' · Responsable de cellule':collaborateDossier(d)?' · Collaboration':' · Lecture seule'),dossierProgress(d),()=>showDossier(d.id)));renderDetail();}
+function pill(label,value){return node('span',null,label+' : '+val(value));}
+// Les droits de gestion ne changent pas : aucune ouverture supplémentaire des partages/transferts.
+function syncDossierAccessTabs(d){const writable=manageDossier(d),historique=writable||collaborateDossier(d);const tabs={partages:writable,historique};for(const [t,allowed] of Object.entries(tabs)){const b=document.querySelector('nav [data-detail-tab="'+t+'"]');if(b)b.hidden=!allowed;}const old=document.querySelector('nav [data-detail-tab="suivi"]');if(old)old.hidden=true;if((ui.detailTab==='partages'||ui.detailTab==='suivi')&&!writable||ui.detailTab==='historique'&&!historique)selectDetail('synthese');const msg=$('dossier-access-hint');if(msg){msg.hidden=writable;set(msg,writable?'':'Le suivi des habilitations, les partages et le transfert sont réservés au référent disposant du droit de gestion (ou au propriétaire du document).');}}
+function renderDetail(){const section=$('dossier-detail');$('dossier-cloture').replaceChildren();$('dossier-cloture').hidden=true;const d=(state.dossiers||[]).find(x=>x.id===ui.selected);section.hidden=!d;if(!d){orientationsUI?.clear();for(const id of ['suivi-avancement','suivi-referent','transfer-history','transfer-requests'])$(id).replaceChildren();$('transfer-cible').replaceChildren();$('transfer-form').reset();return;}set($('dossier-title'),dossierLabel(d.id));const props=$('dossier-meta');props.replaceChildren();props.append(pill('Avancement',dossierProgress(d)),pill('Statut administratif',d.Archivee_ACL===true?'Clôturé · archivé':d.Statut),pill('Canal',d.Canal),pill('Date de saisine',C.formatDate(d.Date_Saisine)),pill('Date de création',d.Date_Creation?traceDate(d.Date_Creation):'Non tracée'),pill('EC affecté',d.EC_Email));$('initial-open').hidden=!initialWritable(d);const startButton=$('dossier-start');if(startButton){startButton.hidden=!canStartDossier(d);startButton.disabled=ui.busy;}for(const label of dossierTrace(d))props.append(node('span',null,label));props.append(pill('Heure de saisine',d.Heure_Saisine),pill('Auteur du contact',d.Auteur_Contact),pill('Objet initial',d.Objet_Initial));const related=C.relation(state,d.id);
+renderCloture(d);renderParcoursSignatures(d,related);const lift=$('dossier-lift-shortcut');if(lift){lift.hidden=!!ui.techOwner||!quickEnabled()||!historyReady()||!manageDossier(d)||!window.SigmaParcoursMetier?.canLift(d,shareIdentity());lift.disabled=ui.busy;}renderCombinedEntretiens(d,related);
+const rs=$('dossier-rapports');rs.replaceChildren();if(state.rapports===null)empty(rs,'Rapports non accessibles.');else if(!related.rapports.length)empty(rs,'Aucun rapport accessible.');else for(const r of [...related.rapports].sort((a,b)=>Number(b.Version)-Number(a.Version)))rs.append(item(childLabel(r,'Rapport v'+val(r.Version)),val(r.Titre,'Sans titre')+' · '+versionTrace(r),window.SigmaRapportsCore.stateLabel(r),()=>openDocument('rapports',r.id)));
+selectDetail(ui.detailTab);const writable=manageDossier(d);set($('dossier-access-mode'),writable?'Gestion du dossier':rcDossier(d)?(collaborateDossier(d)?'Responsable de cellule · collaboration autorisée':'Responsable de cellule · droits rapport selon habilitation'):collaborateDossier(d)?'Collaboration · signalement, faits, rendez-vous, entretiens et documents':'Lecture seule');for(const id of ['transfer-section','dossier-share-form','dossier-actions','dossier-quick-actions'])$(id).hidden=!writable;$('dossier-quick-actions').hidden=!activityWritable(d)&&!documentSeriesWritable(d,state.rapports,'Dossier',d.id);$('quick-entretien').hidden=!activityWritable(d)||!E.canCreateEntretien(d);$('quick-cr').hidden=!documentWritable(d);$('quick-report').hidden=!documentSeriesWritable(d,state.rapports,'Dossier',d.id);syncDossierAccessTabs(d);renderDossierRdv(d);renderFacts(d);renderCorrections(d);renderQuickEntry(d,related);renderTransfer(d);renderDossierPartages(d);syncEditors();const act=$('dossier-actions');act.replaceChildren();for(const title of ['Dossiers et faits','Entretiens et comptes rendus','Préparations et révocations de CR','Rapports internes']){const link=configLink(title);if(link)act.append(makeLink('Ouvrir : '+title,link,'inline-link'));}}
+
+// V2.8.0.4.5.2 — journal métier des opérations effectuées dans cet espace.
+const HISTORY_TABLE='SIGMA_V2_DOSSIERS_HISTORIQUE_TEST';
+const HISTORY_LABELS={Date_Saisine:'Date de saisine',Heure_Saisine:'Heure de saisine',Canal:'Canal',Auteur_Contact:'Auteur du contact',Objet_Initial:'Objet initial',Categorie:'Qualification',Date_Fait:'Date du fait',Commentaire_Non_Nominatif:'Commentaire non nominatif',Criteres:'Critères de discrimination',Retire:'Retiré',Motif_Retrait:'Motif du retrait',Faits:'Faits initiaux',Date_Entretien:'Date de l’entretien',Type:'Type d’entretien',Modalite:'Modalité',Observation_Non_Nominative:'Observation non nominative'};
+// V2.8.0.5.2.2 — attribution issue des données accessibles, jamais du référent par défaut.
+function traceEmail(v){return typeof v==='string'&&/^[^\s@]+@[^\s@]+$/.test(v.trim())?v.trim():'Non tracé';}
+function traceDate(v){const n=Number(v);return Number.isFinite(n)&&n>0&&Number.isFinite(new Date(n*1000).getTime())?formatRdv(n):'Date non tracée';}
+function creationTrace(r,field='Createur_Email'){return 'Créé par : '+traceEmail(r[field])+' · '+traceDate(r.Date_Creation);}
+function versionTrace(r){return 'Auteur de cette version : '+traceEmail(r.Createur_Email)+' · '+traceDate(r.Date_Creation);}
+function entretienTrace(r){return creationTrace(r)+' · Dernière correction journalisée : '+traceEmail(r.Dernier_Modificateur_Email)+' · '+traceDate(r.Date_Derniere_Modification);}
+function latestTrace(rows){return [...rows].sort((a,b)=>Number(b.Date_Action||0)-Number(a.Date_Action||0)||Number(b.id)-Number(a.id))[0];}
+function rdvTrace(r){const last=latestTrace((state.rdvHist||[]).filter(x=>sameId(x.RDV,r.id)));return 'Créé par : '+traceEmail(r.Auteur_Email)+(last?' · Dernière modification journalisée : '+traceEmail(last.Auteur_Email)+' · '+traceDate(last.Date_Action):' · Modification non tracée');}
+function dossierTrace(d){const rows=(state.corrections||[]).filter(x=>sameId(x.Dossier,d.id));const creation=latestTrace(rows.filter(x=>x.Action==='Création du signalement'));const last=latestTrace(rows.filter(x=>x.Action==='Correction du signalement'));return ['Création journalisée : '+traceEmail(creation?.Auteur_Email)+' · '+traceDate(creation?.Date_Action),'Dernière correction visible : '+traceEmail(last?.Auteur_Email)+' · '+traceDate(last?.Date_Action)];}
+function factTrace(r){const last=latestTrace((state.corrections||[]).filter(x=>sameId(x.Dossier,r.Dossier)&&sameId(x.Fait_Numero,r.id)&&['Correction de fait','Retrait de fait'].includes(x.Action)));return 'Dernière correction/retrait visible : '+traceEmail(last?.Auteur_Email)+' · '+traceDate(last?.Date_Action);}
+function entretienCorrectionAction(fresh,payload){const changes=Object.fromEntries(Object.entries(payload).filter(([k,v])=> (fresh[k]??'')!==(v??'')));if(!Object.keys(changes).length)return null;const action=historyAction(fresh.Dossier,"Correction d'entretien",Object.fromEntries(Object.keys(changes).map(k=>[k,fresh[k]??null])),changes);action[3].Entretien=fresh.id;return action;}
+function historyReady(){return Array.isArray(state.corrections);}
+function historyAction(dossier,action,before,after,fait=0){
+ return ['AddRecord',HISTORY_TABLE,null,{Dossier:dossier,Action:action,Fait_Numero:fait,Avant_JSON:JSON.stringify(before),Apres_JSON:JSON.stringify(after)}];
+}
+function factHistorySnapshot(f,criteria){return f?{Categorie:f.Categorie,Date_Fait:f.Date_Fait??null,Commentaire_Non_Nominatif:f.Commentaire_Non_Nominatif??'',Criteres:criteria,Retire:f.Retire===true,Motif_Retrait:f.Motif_Retrait||''}:{};}
+function factHistoryAction(dossier,data,fs,cs){
+ const old=data.id===null?null:fs.find(r=>sameId(r.id,data.id));
+ const before=factHistorySnapshot(old,old?criteriaOf(cs,old.id).filter(r=>r.Retire===false).map(r=>r.Critere):[]);
+ const after=data.retire?{...before,Retire:true,Motif_Retrait:String(data.reason).trim(),Criteres:[]}:{Categorie:data.category,Date_Fait:data.date,Commentaire_Non_Nominatif:data.comment,Criteres:data.selected,Retire:false,Motif_Retrait:''};
+ return historyAction(dossier,data.retire?'Retrait de fait':old?'Correction de fait':'Ajout de fait',before,after,old?old.id:0);
+}
+function historyValue(key,value){if(value===null||value===undefined||value==='')return '—';if(['Date_Saisine','Date_Fait','Date_Entretien'].includes(key))return C.formatDate(value);if(typeof value==='boolean')return value?'Oui':'Non';if(Array.isArray(value))return value.map(v=>typeof v==='object'?JSON.stringify(v):String(v)).join(' · ')||'—';return String(value);}
+function historyObject(raw){try{const value=JSON.parse(raw);return value&&typeof value==='object'&&!Array.isArray(value)?value:null;}catch{return null;}}
+// R12.22B.1 — présentation de la clôture dès que le rapport final est validé.
+// Le statut Nouveau ne dispense jamais de la transition administrative existante.
+function closureStartAvailable(d){return Boolean(canStartDossier(d)&&d.Rapport_Final_Valide_ACL===true&&Number(d.Rapport_Final_Valide_Id_ACL)>0&&d.RC_Eligible_ACL===true);}
+function closureStartFingerprint(d){return JSON.stringify([initialFingerprint({...d,Statut:'Nouveau'}),...['Generation_Affectation','Preuve_Transfert_Id','Anonyme','Anonymat_Leve','Levee_Anonymat_Confirmee_ACL','RC_Eligible_ACL','Rapport_Final_Valide_ACL','Rapport_Final_Valide_Id_ACL','Evenement_Cloture','Evenement_Reouverture','Date_Reouverture','Referent_UI_ACL'].map(k=>d[k]??null)]);}
+async function startForClosure(d,M){
+ const read=async()=>C.rows(await grist.docApi.fetchTable(C.TABLES.dossiers)).find(r=>Number(r.id)===Number(d.id));
+ const fresh=await read();
+ if(!historyReady()||Number(ui.selected)!==Number(d.id)||!closureStartAvailable(fresh)||closureStartFingerprint(fresh)!==closureStartFingerprint(d))throw Error('Dossier ou droits modifiés : actualisez les données.');
+ await grist.docApi.applyUserActions([['UpdateRecord',C.TABLES.dossiers,d.id,{Statut:'En cours'}],historyAction(d.id,'Correction du signalement',{Statut:'Nouveau'},{Statut:'En cours'})]);
+ const current=await read();
+ if(!current||Number(ui.selected)!==Number(d.id)||M.mode(current)!=='close-standard'||closureStartFingerprint(current)!==closureStartFingerprint(d))throw Error('Passage en cours enregistré, mais clôture non autorisée ou dossier modifié.');
+ return current;
+}
+function renderCloture(d){
+ const root=$('dossier-cloture'),M=window.SigmaDossierCloture;
+ if(d.Archivee_ACL===true){root.hidden=false;root.append(node('p','inline-note','Dossier archivé. Demandez le désarchivage à l’administration avant toute réouverture.'));return;}
+ if(!M||ui.techOwner||!quickEnabled()||!historyReady())return;
+ const needsStart=closureStartAvailable(d),mode=M.mode(d)||(needsStart?'close-standard':null);
+ if(!mode)return;
+ const closing=M.closing(mode),standard=M.standard(mode);root.hidden=false;
+ const box=node('details','closure-card');box.open=closing&&standard;
+ box.append(node('summary',null,closing?(standard?'Clôturer le dossier — traitement terminé':'Clôturer pour absence de réponse'):'Réouvrir le signalement'));
+ const body=node('div','closure-body');
+ if(closing&&standard)body.append(node('p','closure-ready','Rapport final validé — clôture possible'));
+ body.append(node('p','closure-info',closing?(standard?'Le dossier devient non modifiable. La mission AT demeure indépendante et doit être terminée séparément.':'Les consultations externes rattachées seront bloquées. Aucun CR ne sera signé et l’anonymat ne sera pas modifié.'):'Les anciennes consultations resteront bloquées jusqu’à un renouvellement volontaire autorisé.'));
+ if(needsStart)body.append(node('p','closure-step-note','Le statut administratif sera automatiquement passé en cours, puis clôturé. Ces deux opérations seront journalisées.'));
+ const form=node('form','closure-form');
+ const label=node('label','closure-field','Motif obligatoire'),input=node('textarea');input.rows=3;input.required=true;input.maxLength=2000;input.placeholder=closing?'Indiquez le motif de la clôture…':'Indiquez le motif de la réouverture…';label.append(input);form.append(label);
+ const actions=node('div','closure-actions'),feedback=node('p','closure-feedback');feedback.setAttribute('role','status');
+ const save=node('button','btn',closing?'Confirmer la clôture':'Confirmer la réouverture');save.type='submit';save.disabled=ui.busy;actions.append(save);form.append(actions,feedback);
+ form.addEventListener('submit',async ev=>{
+  ev.preventDefault();if(ui.busy||Number(ui.selected)!==Number(d.id)||!input.reportValidity())return;
+  let reason;try{reason=M.motif(input.value);}catch(e){set(feedback,e.message);return;}
+  if((openedEditors.size||hasDraft())&&!abandonEditors())return;
+  if(!confirm(closing?(standard?(needsStart?'Passer ce dossier en cours puis clôturer le traitement ? La mission AT ne sera pas terminée automatiquement.':'Clôturer le traitement ? La mission AT ne sera pas terminée automatiquement.'):'Clôturer ce signalement ? Les accès externes seront bloqués.'):'Réouvrir ce signalement sans réactiver automatiquement les accès externes ?'))return;
+  quickBusy(true);save.disabled=true;input.disabled=true;
+  try{
+   const current=needsStart?await startForClosure(d,M):d;
+   const updated=await M.transition(grist.docApi,current,mode,reason);
+   const category=$('dossier-category');if(category&&category.value!=='all'){category.value=dossierCategory(updated);$('status-filter').value='';}
+   await reload();status(closing?'Clôture confirmée.':'Réouverture confirmée. Renouvelez volontairement les accès nécessaires.');
+  }catch(e){
+   const detail=String(e.message||e);
+   // Deux opérations distinctes : le premier passage peut avoir été enregistré.
+   if(needsStart){await reload();status('Clôture non confirmée. Le passage en cours peut avoir été enregistré. Vérifiez le statut et l’historique avant de réessayer. '+detail,true);}
+   else{set(feedback,detail);status('Transition non confirmée. Une demande peut avoir été journalisée. Actualisez avant de réessayer.',true);}
+   save.disabled=false;input.disabled=false;
+  }finally{quickBusy(false);}
+ });
+ body.append(form);box.append(body);root.append(box);
+}
+function renderAnnulation(root,d,e){const M=window.SigmaParcoursMetier;if(!M)return;if(e.Annule_ACL===true){const ev=(state.corrections||[]).filter(h=>sameId(h.Entretien,e.id)&&h.Action===M.CANCEL);root.append(node('p','hint',ev.length===1?'Annulé : '+val(ev[0].Motif_Annulation)+' · '+traceEmail(ev[0].Auteur_Email)+' · '+traceDate(ev[0].Date_Action):'Annulé — historique non accessible ou incohérent.'));return;}const actor=shareIdentity();if(ui.techOwner||ui.busy||!quickEnabled()||!historyReady()||!M.canCancel(d,e,actor))return;const box=node('details','cr-task');box.append(node('summary',null,'Annuler cet entretien'));const label=node('label',null,'Motif obligatoire'),input=node('textarea');input.required=true;input.maxLength=2000;input.rows=3;label.append(input);const b=node('button','btn btn-light','Confirmer l’annulation');b.type='button';const msg=node('p','hint');msg.setAttribute('role','status');b.addEventListener('click',async()=>{if(ui.busy||!input.reportValidity())return;try{M.reason(input.value);}catch(err){set(msg,err.message);return;}if(!confirm('Annuler définitivement cet entretien sans supprimer son historique ? Les consultations associées seront neutralisées.'))return;if((openedEditors.size||hasDraft())&&!abandonEditors())return;quickBusy(true);b.disabled=true;try{await M.transition(grist.docApi,d,e,actor,'cancel',input.value);await reload();status('Entretien annulé et historique conservé.');}catch(err){set(msg,String(err.message||err));status('Annulation non confirmée. Actualisez avant de réessayer.',true);b.disabled=false;}finally{quickBusy(false);}});box.append(label,b,msg);root.append(box);}
+function renderParcoursSignatures(d,related){const root=$('dossier-signatures');if(!root)return;root.replaceChildren();const M=window.SigmaParcoursMetier;if(!M||!Array.isArray(state.entretiens)||typeof d.Signatures_Valides_ACL!=='boolean'){root.append(node('p','hint','Contrôle des signatures indisponible. Aucune ouverture de droits.'));return;}const active=related.entretiens.filter(e=>e.Annule_ACL===false),signed=active.filter(e=>e.Signature_Derniere_ACL===true);root.append(node('p','hint',signed.length+' / '+active.length+' entretien(s) actif(s) avec dernière version signée · '+(d.Signatures_Valides_ACL?'contrôle global satisfait':'contrôle global non satisfait')));if(d.Levee_Anonymat_Confirmee_ACL===true){root.append(node('p','hint','Levée d’anonymat confirmée. '+(d.RC_Eligible_ACL===true?'Double condition satisfaite : RC habilité de la cellule autorisé selon les ACL.':'Accès RC suspendu : conditions non satisfaites.')));return;}const actor=shareIdentity();if(ui.techOwner||ui.busy||!quickEnabled()||!historyReady()||!M.canLift(d,actor))return;const l=node('label','check-option'),c=node('input');c.type='checkbox';l.append(c,node('span',null,'Je confirme explicitement la levée de l’anonymat.'));const b=node('button','btn btn-primary','Enregistrer la confirmation');b.type='button';b.disabled=true;c.addEventListener('change',()=>{b.disabled=!c.checked||ui.busy;});b.addEventListener('click',async()=>{if(ui.busy||!c.checked||!confirm('Confirmer la levée de l’anonymat ?'))return;if((openedEditors.size||hasDraft())&&!abandonEditors())return;quickBusy(true);b.disabled=true;try{await M.transition(grist.docApi,d,null,actor,'lift',true);await reload();status('Confirmation de levée d’anonymat journalisée.');}catch(err){status('Confirmation non vérifiée : '+String(err.message||err)+'. Actualisez.',true);}finally{quickBusy(false);}});root.append(l,b);}
+function renderCorrections(d){
+ const root=$('dossier-corrections');root.replaceChildren();if(!manageDossier(d)&&!collaborateDossier(d)&&!(Array.isArray(d.RC_Acteurs_ACL)&&d.RC_Acteurs_ACL.includes(shareIdentity())))return;
+ if(!historyReady()){empty(root,'Journal indisponible : vérifier la table et les ACL. Les corrections dans cet espace sont suspendues.');return;}
+ const rows=state.corrections.filter(r=>sameId(r.Dossier,d.id)).sort((a,b)=>Number(b.Date_Action)-Number(a.Date_Action)||b.id-a.id);
+ if(!rows.length){empty(root,'Aucune opération journalisée depuis l’installation de cette version.');return;}
+ for(const r of rows){const card=node('div','fact-card'),left=node('div','record-main');const dt=new Date(Number(r.Date_Action)*1000);left.append(node('strong',null,val(r.Action)+(r.Fait_Numero?' · Fait #'+r.Fait_Numero:'')+(r.Entretien?' · Entretien #'+r.Entretien:'')),node('small',null,(Number(r.Date_Action)>0&&Number.isFinite(dt.getTime())?dt.toLocaleString('fr-FR'):'Date indisponible')+' · '+val(r.Auteur_Email)));
+ const special=r.Action==='Demande de clôture pour absence de réponse'||r.Action===window.SigmaDossierCloture?.STANDARD||r.Action==='Réouverture du signalement';const before=historyObject(r.Avant_JSON),after=historyObject(r.Apres_JSON);if(r.Action===window.SigmaParcoursMetier?.CANCEL){left.append(node('div',null,'Motif : '+val(r.Motif_Annulation)));}else if(r.Action===window.SigmaParcoursMetier?.LIFT){left.append(node('div',null,r.Confirmation_Levee_Anonymat===true?'Confirmation explicite enregistrée':'Confirmation invalide'));}else if(special){left.append(node('div',null,'Motif : '+val(r.Motif_Cloture||r.Motif_Reouverture)),node('small',null,(Number(d.Evenement_Cloture)===r.id||Number(d.Evenement_Reouverture)===r.id)?'Événement rattaché au dossier':'Demande journalisée — transition non attestée par le rattachement courant'));if(r.Rapport_Cloture){const rapport=(state.rapports||[]).find(x=>sameId(x.id,r.Rapport_Cloture));left.append(node('small',null,rapport?'Rapport : '+childLabel(rapport,'Version '+rapport.Version):'Rapport de clôture non accessible'));}}else if(!before||!after){left.append(node('small',null,'Détail indisponible ou invalide.'));}else{for(const key of new Set([...Object.keys(before),...Object.keys(after)])){if(JSON.stringify(before[key])===JSON.stringify(after[key]))continue;left.append(node('div',null,(HISTORY_LABELS[key]||key)+' : '+historyValue(key,before[key])+' → '+historyValue(key,after[key])));}}
+ card.append(left);root.append(card);}
+}
+
+// V2.8.0.4.5 TEST — correction des informations initiales uniquement.
+const initialFields=['Date_Saisine','Heure_Saisine','Canal','Auteur_Contact','Objet_Initial'];
+const initialIds=['initial-date','initial-heure','initial-canal','initial-auteur','initial-objet'];
+let initialEdit=null;
+function initialWritable(d){return Boolean(d&&(manageDossier(d)||collaborateDossier(d))&&quickEnabled()&&d.EC_Habilite_ACL===true&&['Nouveau','En cours'].includes(d.Statut)&&(d.Rapport_Signe_Declarant===false||d.RC_Eligible_ACL===true)&&!d.Date_Cloture);}
+// V2.8.0.6.5 TEST — transition unique, contrôlée également par les ACL Grist.
+function canStartDossier(d){return Boolean(d&&quickEnabled()&&d.Gestion_UI_ACL===true&&d.Referent_UI_ACL===true&&d.EC_Habilite_ACL===true&&d.Statut==='Nouveau'&&d.Rapport_Signe_Declarant===false&&!d.Date_Cloture);}
+async function startDossier(){
+ const d=selectedDossier();if(ui.busy||!canStartDossier(d))return;
+ if(!confirm('Passer ce dossier au statut En cours ?'))return;
+ ui.busy=true;const startButton=$('dossier-start');if(startButton)startButton.disabled=true;
+ try{
+  if(!historyReady())throw Error('Journal indisponible : changement non enregistré.');
+  const fresh=C.rows(await grist.docApi.fetchTable(C.TABLES.dossiers)).find(r=>Number(r.id)===Number(d.id));
+  if(!canStartDossier(fresh)||initialFingerprint(fresh)!==initialFingerprint(d)||Number(ui.selected)!==Number(d.id))throw Error('Dossier ou droits modifiés : actualisez les données.');
+  await grist.docApi.applyUserActions([['UpdateRecord',C.TABLES.dossiers,d.id,{Statut:'En cours'}],historyAction(d.id,'Correction du signalement',{Statut:'Nouveau'},{Statut:'En cours'})]);
+  await reload();status('Dossier passé en cours. Changement enregistré dans le journal des corrections.');
+ }catch(err){status('Changement de statut refusé : '+(err?.message||err),true);}
+ finally{finishMetierWrite();if(startButton)startButton.disabled=false;}
+}
+function initialFingerprint(d){return JSON.stringify([...initialFields,'Cellule','EC_Email','Statut','Rapport_Signe_Declarant','Date_Cloture','EC_Habilite_ACL','Gestion_UI_ACL','Collaboration_UI_ACL'].map(k=>d[k]??null));}
+function closeInitial(force=false){if(ui.busy&&!force)return;if(initialEdit?.dirty&&!force&&!confirm('Abandonner les modifications non enregistrées ?'))return;initialEdit=null;const dlg=$('initial-dialog');if(dlg.open)dlg.close();$('initial-form').reset();set($('initial-feedback'),'');}
+function openInitial(){const d=selectedDossier();if(ui.busy||!initialWritable(d))return;initialEdit={id:d.id,fingerprint:initialFingerprint(d),dirty:false};const date=new Date(Number(d.Date_Saisine)*1000);$('initial-date').value=Number(d.Date_Saisine)>0&&Number.isFinite(date.getTime())?date.toISOString().slice(0,10):'';for(let i=1;i<initialFields.length;i++)$(initialIds[i]).value=d[initialFields[i]]||'';set($('initial-title'),'Modifier le signalement '+dossierLabel(d.id));set($('initial-feedback'),'Les faits et documents associés restent inchangés.');$('initial-dialog').showModal();}
+function initialPayload(values){const [date,heure,canal,auteur,objet]=values;const stamp=isoToEpoch(date);if(!Number.isSafeInteger(stamp)||stamp<=0)throw Error('Date de saisine invalide.');if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(heure))throw Error('Heure de saisine invalide.');if(!['Courriel','Téléphone','Présentiel','Courrier','Formulaire','Autre'].includes(canal))throw Error('Canal invalide.');if(!['Victime','Témoin','Autre'].includes(auteur))throw Error('Auteur du contact invalide.');if(!['Signalement','Demande d’écoute','Demande d’information','Demande d’orientation','Autre'].includes(objet))throw Error('Objet initial invalide.');return {Date_Saisine:stamp,Heure_Saisine:heure,Canal:canal,Auteur_Contact:auteur,Objet_Initial:objet};}
+async function saveInitial(ev){ev.preventDefault();if(ui.busy||!initialEdit||!initialWritable(selectedDossier()))return;const snapshot=initialEdit;try{if(!historyReady())throw Error('Journal indisponible : correction non enregistrée.');const payload=initialPayload(initialIds.map(id=>$(id).value));ui.busy=true;$('initial-save').disabled=true;$('initial-fields').disabled=true;const fresh=C.rows(await grist.docApi.fetchTable(C.TABLES.dossiers)).find(d=>Number(d.id)===Number(snapshot.id));if(!initialWritable(fresh)||initialFingerprint(fresh)!==snapshot.fingerprint||Number(ui.selected)!==Number(snapshot.id))throw Error('Dossier ou droits modifiés depuis l’ouverture. Fermez puis actualisez.');const changes=Object.fromEntries(Object.entries(payload).filter(([k,v])=>fresh[k]!==v));if(!Object.keys(changes).length){closeInitial(true);status('Aucune modification à enregistrer.');return;}await grist.docApi.applyUserActions([['UpdateRecord',C.TABLES.dossiers,snapshot.id,changes],historyAction(snapshot.id,'Correction du signalement',Object.fromEntries(Object.keys(changes).map(k=>[k,fresh[k]??null])),changes)]);closeInitial(true);await reload();status('Informations initiales enregistrées. Les éléments associés sont conservés.');}catch(err){set($('initial-feedback'),'Modification refusée : '+(err?.message||err));}finally{finishMetierWrite();$('initial-save').disabled=false;$('initial-fields').disabled=false;}}
+
+// V2.8.0.4.5.1 — faits et critères, corrections atomiques et retrait logique.
+let factEdit=null;
+const sameId=(a,b)=>Number(a)===Number(b);
+const factsOf=(rows,id)=>rows.filter(r=>sameId(r.Dossier,id));
+const criteriaOf=(rows,id)=>rows.filter(r=>sameId(r.Fait,id));
+const activeFacts=rows=>rows.filter(r=>r.Retire===false);
+function factSchema(facts,criteria){return Array.isArray(facts)&&Array.isArray(criteria)&&facts.every(r=>typeof r.Retire==='boolean'&&(r.Motif_Retrait===null||typeof r.Motif_Retrait==='string'))&&criteria.every(r=>typeof r.Retire==='boolean');}
+function factsWritable(d,facts=state.faits,criteria=state.discriminations){return initialWritable(d)&&factSchema(facts,criteria);}
+function factFingerprint(d,facts,criteria){const f=factsOf(facts,d.id).sort((a,b)=>a.id-b.id);const ids=new Set(f.map(r=>Number(r.id)));return JSON.stringify([initialFingerprint(d),f.map(r=>[r.id,r.Categorie,r.Date_Fait??null,r.Commentaire_Non_Nominatif??'',r.Retire,r.Motif_Retrait]),criteria.filter(r=>ids.has(Number(r.Fait))).sort((a,b)=>a.id-b.id).map(r=>[r.id,r.Fait,r.Critere,r.Retire])]);}
+function planFactActions({d,facts,criteria,id=null,category,date=null,comment='',selected=[],retire=false,reason=''}){
+ if(!factsWritable(d,facts,criteria))throw Error('Dossier verrouillé ou configuration des faits indisponible.');
+ const all=factsOf(facts,d.id),active=activeFacts(all),old=id===null?null:active.find(r=>sameId(r.id,id));
+ if(id!==null&&!old)throw Error('Fait absent ou déjà retiré.');
+ const previous=old?criteriaOf(criteria,old.id).filter(r=>r.Retire===false):[];
+ if(retire){if(!old||active.length<=1)throw Error('Conservez au moins un fait actif. Corrigez le dernier fait si nécessaire.');reason=String(reason).trim();if(!reason||reason.length>500)throw Error('Motif de retrait obligatoire (500 caractères maximum).');return [['UpdateRecord',SIGMA_FAITS_TABLE,old.id,{Retire:true,Motif_Retrait:reason}],...previous.map(r=>['UpdateRecord',SIGMA_DISCRIMINATION_TABLE,r.id,{Retire:true}])];}
+ if(!MOTIFS.includes(category))throw Error('Choisissez une qualification valide.');
+ if(typeof comment!=='string'||comment.length>500)throw Error('Commentaire limité à 500 caractères.');
+ if(date!==null&&!Number.isSafeInteger(date))throw Error('Date du fait invalide.');
+ if(!Array.isArray(selected)||selected.some(x=>!CRITERES.includes(x))||new Set(selected).size!==selected.length)throw Error('Critères de discrimination invalides.');
+ if(category==='Discrimination'&&!selected.length)throw Error('Précisez au moins un critère de discrimination.');
+ if(category!=='Discrimination'&&selected.length)throw Error('Critères réservés aux faits de discrimination.');
+ const others=active.filter(r=>!old||r.id!==old.id).map(r=>r.Categorie),categories=[...others,category];
+ if(new Set(categories).size!==categories.length)throw Error('Cette qualification est déjà présente dans le dossier.');
+ if(categories.length>1&&categories.some(x=>['Hors champ','Non précisé'].includes(x)))throw Error('Hors champ et Non précisé doivent être choisis seuls. Corrigez le fait existant.');
+ const fields={Categorie:category,Date_Fait:date,Commentaire_Non_Nominatif:comment};
+ const actions=[],fid=old?old.id:-1;
+ if(old){const changes=Object.fromEntries(Object.entries(fields).filter(([k,v])=>(old[k]??(k==='Commentaire_Non_Nominatif'?'':null))!==v));if(Object.keys(changes).length)actions.push(['UpdateRecord',SIGMA_FAITS_TABLE,fid,changes]);}
+ else actions.push(['AddRecord',SIGMA_FAITS_TABLE,fid,{Dossier:d.id,...fields,Retire:false,Motif_Retrait:''}]);
+ const retained=new Set(),retired=[];
+ for(const row of previous){if(selected.includes(row.Critere)&&!retained.has(row.Critere))retained.add(row.Critere);else retired.push(['UpdateRecord',SIGMA_DISCRIMINATION_TABLE,row.id,{Retire:true}]);}
+ // Ajouter les remplacements avant de retirer les anciens critères : le dernier
+ // critère d'une discrimination active ne doit pas disparaître, même transitoirement.
+ for(const critere of selected)if(!retained.has(critere))actions.push(['AddRecord',SIGMA_DISCRIMINATION_TABLE,null,{Fait:fid,Critere:critere,Retire:false}]);
+ return [...actions,...retired];
+}
+function renderFacts(d){const root=$('dossier-faits');root.replaceChildren();const writable=factsWritable(d);$('fact-add').hidden=!writable;if(!Array.isArray(state.faits)||!Array.isArray(state.discriminations)){empty(root,'Faits ou critères indisponibles : vérifier les ACL.');return;}
+ const rows=factsOf(state.faits,d.id),schema=factSchema(state.faits,state.discriminations);if(!schema&&manageDossier(d))empty(root,'Configuration du retrait logique indisponible. Modification des faits désactivée.');
+ const active=rows.filter(r=>r.Retire!==true),retired=rows.filter(r=>r.Retire===true);
+ function card(r,archived){const el=node('div','fact-card');const left=node('div','record-main');left.append(node('strong',null,val(r.Categorie)),node('small',null,childLabel(r,'Fait #'+r.id)+' · '+C.formatDate(r.Date_Fait)),node('small',null,factTrace(r)));
+ const cs=criteriaOf(state.discriminations,r.id).filter(x=>archived||x.Retire!==true).map(x=>val(x.Critere));if(cs.length)left.append(node('small',null,(archived?'Critères conservés : ':'Critères : ')+cs.join(', ')));if(!archived){const removed=criteriaOf(state.discriminations,r.id).filter(x=>x.Retire===true).map(x=>val(x.Critere));if(removed.length)left.append(node('small',null,'Critères retirés : '+removed.join(', ')));}if(r.Commentaire_Non_Nominatif)left.append(node('p','fact-comment',r.Commentaire_Non_Nominatif));if(archived)left.append(node('small',null,'Retiré · '+val(r.Motif_Retrait)));el.append(left);
+ if(writable&&!archived){const tools=node('div','form-actions');const edit=node('button','btn btn-light','Modifier');edit.type='button';edit.addEventListener('click',()=>openFact(r.id));tools.append(edit);const remove=node('button','btn btn-light','Retirer');remove.type='button';remove.disabled=active.length<=1;remove.title=remove.disabled?'Le dernier fait doit être corrigé plutôt que retiré.':'';remove.addEventListener('click',()=>openFact(r.id,true));tools.append(remove);el.append(tools);}return el;}
+ for(const r of active)root.append(card(r,false));if(!active.length)empty(root,'Aucun fait actif accessible.');if(retired.length){const details=node('details','facts-retired');details.append(node('summary',null,retired.length+' fait(s) retiré(s) — historique des retraits'));for(const r of retired)details.append(card(r,true));root.append(details);}}
+function factToggleCriteria(){const visible=$('fact-category').value==='Discrimination';$('fact-criteria-box').hidden=!visible;}
+function closeFact(force=false){if(ui.busy&&!force)return;if(factEdit?.dirty&&!force&&!confirm('Abandonner les modifications non enregistrées ?'))return;factEdit=null;const dlg=$('fact-dialog');if(dlg.open)dlg.close();$('fact-form').reset();set($('fact-feedback'),'');}
+function openFact(id=null,retire=false){const d=selectedDossier();if(ui.busy||!factsWritable(d))return;const old=id===null?null:activeFacts(factsOf(state.faits,d.id)).find(r=>sameId(r.id,id));if(id!==null&&!old)return;if(retire&&(!old||activeFacts(factsOf(state.faits,d.id)).length<=1))return;
+ factEdit={id,dossier:d.id,retire,fingerprint:factFingerprint(d,state.faits,state.discriminations),dirty:false};$('fact-form').reset();$('fact-fields').hidden=retire;$('fact-retire-box').hidden=!retire;$('fact-reason').required=retire;$('fact-category').required=!retire;
+ const select=$('fact-category');select.replaceChildren(new Option('— Choisir —',''));for(const motif of MOTIFS)select.append(new Option(motif,motif));select.value=old?.Categorie||'';
+ $('fact-date').value=old?.Date_Fait?new Date(Number(old.Date_Fait)*1000).toISOString().slice(0,10):'';$('fact-comment').value=old?.Commentaire_Non_Nominatif||'';
+ const cs=$('fact-criteria');cs.replaceChildren();const existing=old?criteriaOf(state.discriminations,old.id).filter(r=>r.Retire===false).map(r=>r.Critere):[];for(const critere of CRITERES){const label=node('label','check-option'),input=document.createElement('input');input.type='checkbox';input.value=critere;input.checked=existing.includes(critere);label.append(input,node('span',null,critere));cs.append(label);}
+ factToggleCriteria();set($('fact-title'),(retire?'Retirer le fait #'+id:id===null?'Ajouter un fait':'Modifier le fait #'+id)+' · '+dossierLabel(d.id));set($('fact-save'),retire?'Confirmer le retrait':'Enregistrer');set($('fact-feedback'),retire?'Le fait et ses critères seront conservés, marqués comme retirés.':existing.some(c=>!CRITERES.includes(c))?'Un ancien critère hors liste existe : vérifiez la sélection avant enregistrement.':'Les documents associés restent inchangés.');$('fact-dialog').showModal();}
+async function saveFact(ev){ev.preventDefault();if(ui.busy||!factEdit)return;const snap=factEdit;try{const d=selectedDossier();if(!factsWritable(d)||!sameId(d.id,snap.dossier))throw Error('Dossier non modifiable.');const data={id:snap.id,retire:snap.retire,category:$('fact-category').value,date:isoToEpoch($('fact-date').value),comment:$('fact-comment').value.trim(),selected:$('fact-category').value==='Discrimination'?[...$('fact-criteria').querySelectorAll('input:checked')].map(e=>e.value):[],reason:$('fact-reason').value};ui.busy=true;$('fact-save').disabled=true;
+ const [ds,fs,cs]=await Promise.all([C.TABLES.dossiers,SIGMA_FAITS_TABLE,SIGMA_DISCRIMINATION_TABLE].map(t=>grist.docApi.fetchTable(t))).then(xs=>xs.map(C.rows));const fresh=ds.find(r=>sameId(r.id,snap.dossier));if(!factsWritable(fresh,fs,cs)||factFingerprint(fresh,fs,cs)!==snap.fingerprint||!sameId(ui.selected,snap.dossier))throw Error('Données ou droits modifiés depuis l’ouverture. Fermez et actualisez.');
+ const actions=planFactActions({d:fresh,facts:fs,criteria:cs,...data});if(!actions.length){closeFact(true);status('Aucune modification à enregistrer.');return;}if(!historyReady())throw Error('Journal indisponible : correction non enregistrée.');await grist.docApi.applyUserActions([...actions,factHistoryAction(fresh.id,data,fs,cs)]);closeFact(true);await reload();status(snap.retire?'Fait retiré, historique des lignes conservé.':'Fait et critères enregistrés ensemble.');}catch(err){set($('fact-feedback'),'Opération refusée : '+(err?.message||err));}finally{finishMetierWrite();$('fact-save').disabled=false;}}
+
+// V2.8.0.3.2 — consultation et modification ciblée, ACL Grist obligatoires.
+const entretienFields=['Date_Entretien','Type','Modalite','Observation_Non_Nominative'];
+let entretienEdit=null;
+function entretienFingerprint(r){return JSON.stringify([...entretienFields,'Dossier','EC_Email','Createur_Email','Date_Creation','EC_Email_ACL','EC_Habilite_ACL','Modifiable_ACL'].map(k=>r[k]??null));}
+function entretienWritable(r,d){return activityWritable(d)&&quickEnabled()&&!ui.busy&&r?.Modifiable_ACL===true&&r.EC_Habilite_ACL===true&&d?.EC_Habilite_ACL===true&&r.EC_Email_ACL===d.EC_Email&&!!d.EC_Email;}
+function closeEntretien(force=false){if(ui.busy&&!force)return;const dlg=$('entretien-dialog');if(!force&&entretienEdit?.dirty){$('entretien-abandon').hidden=false;set($('entretien-feedback'),'Des modifications ne sont pas enregistrées. Confirmez leur abandon ou enregistrez.');return;}entretienEdit=null;if(dlg.open)dlg.close();$('entretien-read-view').replaceChildren();$('entretien-edit-form').reset();$('entretien-abandon').hidden=true;set($('entretien-meta'),'');set($('entretien-feedback'),'');}
+function openEntretien(id){if(ui.busy||roleNavigation().entretiens!==true)return;const r=(state.entretiens||[]).find(x=>Number(x.id)===Number(id));const d=r&&(state.dossiers||[]).find(x=>Number(x.id)===Number(r.Dossier));if(!r||!d){status('Entretien ou dossier non accessible. Actualisez les données.',true);return;}if(entretienEdit?.dirty){set($('entretien-feedback'),'Enregistrez ou abandonnez la saisie en cours.');return;}closeEntretien(true);entretienEdit={id:r.id,dossier:d.id,fingerprint:entretienFingerprint(r),dirty:false};set($('entretien-title'),childLabel(r,'Entretien #'+r.id));set($('entretien-meta'),dossierLabel(d.id)+' · '+C.formatDate(r.Date_Entretien)+' · '+entretienTrace(r));const date=new Date(Number(r.Date_Entretien)*1000);$('edit-e-date').value=Number(r.Date_Entretien)>0&&Number.isFinite(date.getTime())?date.toISOString().slice(0,10):'';$('edit-e-type').value=r.Type||'';$('edit-e-modalite').value=r.Modalite||'';$('edit-e-observation').value=r.Observation_Non_Nominative||'';const writable=entretienWritable(r,d);$('entretien-edit-fields').disabled=true;$('entretien-edit-save').hidden=true;$('entretien-edit-form').hidden=true;$('entretien-read-view').hidden=false;$('entretien-modify').hidden=!writable;const preview=$('entretien-read-view');preview.replaceChildren();for(const [label,value] of [['Date',C.formatDate(r.Date_Entretien)],['Type',r.Type],['Modalité',r.Modalite],['Observation non nominative',r.Observation_Non_Nominative]]){const line=node('div','entretien-read-line');line.append(node('strong',null,label),node('div',null,val(value)));preview.append(line);}set($('entretien-feedback'),writable?'Consultation de l’entretien. Cliquez sur Modifier pour corriger les informations.':'Consultation seule : habilitation ou protection du document.');$('entretien-dialog').showModal();}
+async function saveEntretienEdit(ev){ev.preventDefault();if(ui.busy||!entretienEdit||!quickEnabled())return;const snapshot=entretienEdit;const cached=(state.entretiens||[]).find(x=>Number(x.id)===Number(snapshot.id));const d=(state.dossiers||[]).find(x=>Number(x.id)===Number(snapshot.dossier));if(!entretienWritable(cached,d)){set($('entretien-feedback'),'Modification non autorisée.');return;}const values={Dossier:String(d.id),Date_Entretien:$('edit-e-date').value,Type:$('edit-e-type').value,Modalite:$('edit-e-modalite').value,Observation_Non_Nominative:$('edit-e-observation').value};quickBusy(true);$('entretien-edit-save').disabled=true;$('entretien-edit-fields').disabled=true;try{const [ds,es]=await Promise.all([grist.docApi.fetchTable(E.TABLES.dossiers),grist.docApi.fetchTable(E.TABLES.entretiens)]);const fresh=E.rows(es).find(x=>Number(x.id)===Number(snapshot.id));const fd=E.rows(ds).find(x=>Number(x.id)===Number(snapshot.dossier));if(!fresh||!activityWritable(fd)||fresh.Modifiable_ACL!==true||fresh.EC_Habilite_ACL!==true||fd.EC_Habilite_ACL!==true||fresh.EC_Email_ACL!==fd.EC_Email||entretienFingerprint(fresh)!==snapshot.fingerprint){throw Error('Droits ou entretien modifiés depuis l’ouverture. Fermez puis actualisez avant de reprendre.');}const validated=E.entretien(values,[fd]);const payload=Object.fromEntries(entretienFields.map(k=>[k,validated[k]]));const entry=entretienCorrectionAction(fresh,payload);if(!entry){closeEntretien(true);status('Aucune modification à enregistrer.');return;}if(!historyReady()||!Object.prototype.hasOwnProperty.call(fresh,'Dernier_Modificateur_Email')||!Object.prototype.hasOwnProperty.call(fresh,'Date_Derniere_Modification'))throw Error('Configuration du journal des entretiens indisponible.');await grist.docApi.applyUserActions([['UpdateRecord',E.TABLES.entretiens,snapshot.id,payload],entry]);closeEntretien(true);await reload();status('Entretien mis à jour. Les comptes rendus associés sont conservés.');}catch(err){set($('entretien-feedback'),'Modification refusée : '+(err?.message||err));}finally{quickBusy(false);$('entretien-edit-save').disabled=false;$('entretien-edit-fields').disabled=false;}}
+
+function quickEnabled(){return window.SIGMA_ESPACE_CONFIG?.TEST_WRITES_ENABLED===true && typeof grist!=='undefined' && typeof grist.docApi?.applyUserActions==='function';}
+function quickMessage(message,error=false){const el=$('quick-entry-warning');set(el,message);el.classList.toggle('error',error);if(error||/créé|enregistré/i.test(message))status(message,error);}
+function quickBusy(busy){if(busy){ui.busy=true;}else{finishMetierWrite();}updateQuickControls();syncEditors();}
+function updateQuickControls(){const available=documentSeriesWritable(selectedDossier(),state.cr,'Entretien',$('quick-cr-entretien').value)&&quickEnabled()&&state.dossiers!==null&&state.entretiens!==null&&state.cr!==null&&!ui.busy&&ui.selected!==null;
+ $('quick-r-save').disabled=!documentSeriesWritable(selectedDossier(),state.rapports,'Dossier',ui.selected)||!quickEnabled()||!window.SIGMA_RAPPORTS_CONFIG?.TEST_WRITES_ENABLED||!window.SigmaRapportsCore||!Array.isArray(state.rapports)||!Array.isArray(state.dossiers)||ui.busy||ui.selected===null;$('quick-e-save').disabled=!activityWritable(selectedDossier())||!quickEnabled()||!Array.isArray(state.entretiens)||!Array.isArray(state.cr)||ui.busy;const selected=Number($('quick-cr-entretien').value);$('quick-cr-save').disabled=!available||!Number.isSafeInteger(selected)||selected<1;
+}
+function renderQuickEntry(d,related){const select=$('quick-cr-entretien');const prior=select.value;select.replaceChildren(new Option('— Choisir un entretien de ce dossier —',''));
+ for(const e of C.sorted(related.entretiens).filter(e=>window.SigmaParcoursMetier?.crWritable(e)))select.add(new Option(childLabel(e,'Entretien #'+e.id)+' · '+C.formatDate(e.Date_Entretien),String(e.id)));
+ if(related.entretiens.some(e=>String(e.id)===prior))select.value=prior;
+ const enabled=quickEnabled();
+ if(!E){quickMessage('Module de validation entretiens-core.js indisponible. Saisie désactivée.',true);}else if(!enabled){quickMessage('Saisie désactivée. Activer explicitement les écritures TEST dans espace-metier-config.js après vérification des ACL.');}
+ else if(state.entretiens===null||state.cr===null){quickMessage('Tables entretiens ou comptes rendus indisponibles : la saisie est désactivée.',true);}
+ else if(!activityWritable(d)){quickMessage(documentSeriesWritable(d,state.rapports,'Dossier',d.id)?'RC habilité : rédaction du rapport autorisée. Les autres écritures restent soumises aux droits existants.':'Lecture seule : aucune écriture autorisée.');}else{quickMessage('Dossier '+dossierLabel(d.id)+' · EC affecté : '+val(d.EC_Email,'non renseigné')+'. Toute création reste soumise aux ACL Grist.');}
+ ui.previousEntretien=select.value;updateQuickControls();quickVersionHint();
+}
+function correctionInfo(r){return window.SigmaCRCorrection?.decision(r,state.crPublications,state.crDecisions)||{kind:"unknown",label:"Décisions indisponibles",observations:""};}
+function crDisplayStatus(r){if((state.entretiens||[]).find(e=>sameId(e.id,r.Entretien))?.Annule_ACL===true)return 'Entretien annulé — CR neutralisé';if(transmissionTask(r))return 'À transmettre';const info=correctionInfo(r);return ({signed:'Signé',correction:'Correction demandée',reprise:'À reprendre après transfert',pending:renewalInfo(r)?.suspended?'Accès suspendu après réouverture':renewalInfo(r)?.kind==='expired'?'Accès expiré — aucune décision':'En attente de décision',unknown:'Statut indisponible'})[info.kind]||val(r.Etat,'État inconnu');}
+function crStatusClass(r){return 'cr-status-'+(transmissionTask(r)?'pending':correctionInfo(r).kind);}
+let transmissionCache={inputs:[],tasks:new Map()};
+function transmissionTasks(){const inputs=[state.entretiens,state.cr,state.crPublications,state.crDecisions];if(inputs.some((x,i)=>x!==transmissionCache.inputs[i])){const tasks=new Map();if(inputs.every(Array.isArray)&&window.SigmaCRCorrection&&window.SigmaCRPublication){for(const e of state.entretiens){try{const r=window.SigmaCRCorrection.latest(state.cr,e.id);if(!r||correctionInfo(r).kind!=='unpublished'||r.Etat!=='Brouillon')continue;const prior=window.SigmaCRPublication.history(r,state.cr,state.crPublications,state.crDecisions);tasks.set(r.id,{e,r,previous:prior[0]?.pub||null});}catch{}}}transmissionCache={inputs,tasks};}return transmissionCache.tasks;}
+function transmissionTask(r){return transmissionTasks().get(r?.id);}
+function canRetransmit(d,r){return window.SigmaParcoursMetier?.crWritable((state.entretiens||[]).find(e=>sameId(e.id,r?.Entretien)))===true&&!ui.techOwner&&activityWritable(d)&&d?.Referent_UI_ACL===true&&d.Gestion_UI_ACL===true&&d.EC_Habilite_ACL===true&&quickEnabled()&&!!transmissionTask(r);}
+function renewalInfo(r){return window.SigmaCRRenewal?.info(r,state.crPublications,state.crDecisions,state.crPreps,state.crRevocations)||null;}
+function renderCentralMailTemplates(){
+ const panel=$('central-mail-templates');if(!panel)return;panel.hidden=!ui.centralAllowed||!CENTRAL_MAIL_TEMPLATES_VISIBLE;if(panel.hidden){panel.replaceChildren();return;}
+ panel.replaceChildren(node('h2',null,'Modèles nationaux de courriels'),node('p','hint','Modifiez l’objet et le message introductif. SIGMA ajoute automatiquement la date, le lien officiel et les instructions de connexion. Aucun envoi automatique.'));
+ const open=node('button','btn btn-light','Charger les trois modèles');open.type='button';const body=node('div');panel.append(open,body);
+ open.addEventListener('click',async()=>{open.disabled=true;body.replaceChildren();try{const M=window.SigmaCRCourriels,models=await M.loadTemplates(grist.docApi);for(const [kind,title] of [['notification','Notification'],['relance','Relance'],['renouvellement','Renouvellement']]){const original=models[kind],form=node('form','sigma-form'),heading=node('h3',null,title),sl=node('label','field','Objet'),subject=node('input'),ml=node('label','field wide','Message introductif'),intro=node('textarea'),save=node('button','btn','Enregistrer le modèle'),feedback=node('p','hint');subject.value=original.subject;subject.maxLength=160;subject.required=true;intro.value=original.intro;intro.rows=4;intro.maxLength=1000;intro.required=true;sl.append(subject);ml.append(intro);save.type='submit';save.disabled=!quickEnabled();form.append(heading,sl,ml,save,feedback);body.append(form);form.addEventListener('submit',async ev=>{ev.preventDefault();if(!quickEnabled()||save.disabled)return;save.disabled=true;try{const v=M.validateTemplate(subject.value,intro.value),live=(await M.loadTemplates(grist.docApi))[kind];if(live.id!==original.id||live.subject!==original.subject||live.intro!==original.intro)throw Error('Modèle modifié depuis son ouverture. Rechargez les modèles.');if(!confirm('Enregistrer ce modèle national pour tous les référents ?'))return;await grist.docApi.applyUserActions([['UpdateRecord',M.TEMPLATE_TABLE,live.id,{Objet:v.subject,Message:v.intro}]]);const check=(await M.loadTemplates(grist.docApi))[kind];if(check.subject!==v.subject||check.intro!==v.intro)throw Error('Enregistrement non confirmé. Rechargez.');Object.assign(original,check);feedback.textContent='Modèle enregistré.';}catch(e){feedback.textContent=String(e.message||e);}finally{save.disabled=!quickEnabled();}});}}catch(e){body.append(node('p','hint','Modèles indisponibles : '+String(e.message||e)));}finally{open.disabled=false;}});
+}
+function renderMailDraft(result,draft){
+ result.replaceChildren();
+ const a=node('a','btn cr-mail-open','Ouvrir dans Outlook / messagerie');a.href=draft.href;
+ const link=node('a','cr-mail-consultation-link','Accéder à mon espace de consultation');link.href=draft.link;link.target='_blank';link.rel='noopener noreferrer';
+ const linkRow=node('div','cr-mail-link-row');linkRow.append(node('span',null,'Lien de consultation : '),link);
+ result.append(a,node('p','hint','Aucun envoi automatique. Vérifiez le destinataire dans votre messagerie avant envoi. Si l’ouverture est bloquée, copiez les champs ci-dessous.'));
+ for(const [name,value] of [['Destinataire',draft.email],['Objet',draft.subject],['Message',draft.body]]){const l=node('label','cr-mail-field',name),field=node(name==='Message'?'textarea':'input');field.value=value;field.readOnly=true;if(name==='Message')field.rows=12;l.append(field);const copy=node('button','btn btn-light','Copier');copy.type='button';copy.setAttribute('aria-label','Copier : '+name);copy.addEventListener('click',async()=>{field.focus();field.select();try{await navigator.clipboard.writeText(value);copy.textContent='Copié';}catch{copy.textContent='Sélectionné — Ctrl+C';}});const row=node('div','cr-mail-row');row.append(l,copy);result.append(row);}
+ result.append(linkRow);
+}
+function publicationMailDialog(draft,error,external=null){
+ const dialog=node('dialog','cr-mail cr-publication-mail');dialog.setAttribute('aria-label','Transmission du compte rendu — courriel');
+ dialog.append(node('h2',null,'Compte rendu mis à disposition'),node('p','cr-mail-success','Étape 1 sur 2 — Publication dans SIGMA confirmée.'),node('h3',null,'Étape 2 — Informer le déclarant'));
+ const result=node('div','cr-mail-result');
+ if(draft){renderMailDraft(result,draft);}else{result.append(node('p','hint','Le CR est déjà publié, mais le courriel n’a pas pu être préparé : '+String(error||'contrôle indisponible')+'. Ne transmettez pas une seconde fois. Vous pourrez préparer le courriel depuis le bloc Durée de consultation.'));}
+ if(external)window.SigmaPortailInvitations?.mount(result,grist.docApi,external);
+ dialog.append(result);const close=node('button','btn btn-light','Fermer — courriel non suivi par SIGMA');close.type='button';close.addEventListener('click',()=>dialog.close());dialog.append(close);dialog.addEventListener('close',()=>dialog.remove(),{once:true});document.body.append(dialog);dialog.showModal();
+}
+function mailControl(parent,d,r,info){const M=window.SigmaCRCourriels;if(!M||info.kind==='expired'||info.suspended||info.pub.Acces_Actif_ACL!==true)return;
+ const details=node('details','cr-task cr-mail');details.append(node('summary',null,'Préparer un courriel au déclarant'));const label=node('label',null,'Type de courriel');const select=node('select');for(const [value,title] of [['notification','Notification de disponibilité'],['relance','Relance'],['renouvellement','Modification / renouvellement du délai']])select.append(new Option(title,value));label.append(select);details.append(label);const b=node('button','btn btn-light','Vérifier et préparer le courriel');b.type='button';const result=node('div','cr-mail-result');result.setAttribute('aria-live','polite');select.addEventListener('change',()=>result.replaceChildren());b.addEventListener('click',async()=>{if(ui.busy||b.disabled)return;b.disabled=true;select.disabled=true;result.replaceChildren(node('p',null,'Vérification des droits et du destinataire…'));try{renderMailDraft(result,await M.prepare(grist.docApi,r,info,select.value));}catch(e){result.replaceChildren(node('p','hint',String(e.message||e)));}finally{b.disabled=false;select.disabled=false;}});details.append(b,result);parent.append(details);}
+function renewalControl(parent,d,r){if(!window.SigmaParcoursMetier?.crWritable((state.entretiens||[]).find(e=>sameId(e.id,r?.Entretien))))return;const R=window.SigmaCRRenewal,info=renewalInfo(r);if(!R||!info||!Array.isArray(state.crRenewals)||ui.techOwner||d.Statut==='Clôturé'||d.Referent_UI_ACL!==true||d.Gestion_UI_ACL!==true||d.EC_Habilite_ACL!==true||!quickEnabled())return;
+ const box=node('div','cr-task cr-renew-task');box.append(node('strong',null,info.suspended?'Accès suspendu après réouverture':info.kind==='expired'?'Accès expiré — aucune décision':'Durée de consultation'),node('p','hint','Expiration initiale : '+R.key(info.pub.Date_Expiration).split('-').reverse().join('/')+' · Expiration effective : '+info.expiry.split('-').reverse().join('/')));
+ const history=state.crRenewals.filter(x=>Number(x.Consultation)===info.pub.id);const details=node('details');details.append(node('summary',null,'Historique des modifications ('+history.length+')'));for(const x of [...history].sort((a,b)=>b.id-a.id)){details.append(node('p','hint',R.key(x.Nouvelle_Date_Expiration).split('-').reverse().join('/')+' · '+val(x.Auteur_Email)+' · '+val(x.Motif)));}box.append(details);
+ const form=node('details');form.append(node('summary',null,info.kind==='expired'?'Renouveler l’accès':'Modifier la date d’expiration'));const lab=node('label',null,'Nouvelle date de fin d’accès');const date=node('input');date.type='date';date.min=R.today();date.value=R.plus(30);date.required=true;lab.append(date);form.append(lab);const shortcuts=node('div','hint');for(const n of [7,15,30,60]){const b=node('button','btn btn-light','+'+n+' jours');b.type='button';b.addEventListener('click',()=>date.value=R.plus(n));shortcuts.append(b);}form.append(shortcuts);const ml=node('label',null,'Motif obligatoire');const motif=node('textarea');motif.required=true;motif.maxLength=2000;motif.rows=3;ml.append(motif);form.append(ml);const feedback=node('p','hint');feedback.setAttribute('role','status');const save=node('button','btn','Enregistrer la nouvelle date');save.type='button';save.addEventListener('click',async()=>{if(ui.busy||!date.reportValidity()||!motif.reportValidity())return;try{R.payload(date.value,motif.value);}catch(e){set(feedback,e.message);return;}if(!confirm('Modifier la durée de consultation de cette même version ? Aucun courriel automatique ne sera envoyé.'))return;quickBusy(true);save.disabled=true;try{await R.renew(grist.docApi,r,info,date.value,motif.value);await reload();status('Date de consultation modifiée et confirmée. Vous pouvez préparer le courriel au déclarant. Aucun courriel automatique envoyé.');}catch(e){set(feedback,String(e.message||e));status('Modification non confirmée. Actualisez avant toute nouvelle tentative.',true);}finally{quickBusy(false);}});form.append(save,feedback);box.append(form);mailControl(box,d,r,info);if(!info.suspended&&info.kind!=='expired'&&info.pub.Acces_Actif_ACL===true)window.SigmaPortailInvitations?.mount(box,grist.docApi,{kind:"declarant",actor:shareIdentity(),id:info.pub.id,recipient:info.pub.Destinataire_Email,version:info.pub.Version,allowed:()=>!ui.techOwner&&shareIdentity()===d.EC_Email&&d.Referent_UI_ACL===true&&d.Gestion_UI_ACL===true&&quickEnabled()});parent.append(box);}
+function transmissionControl(parent,d,r){const task=transmissionTask(r),D=window.SigmaCRDestinataires;if(!task||!canRetransmit(d,r)||!D)return;
+ const box=node('div','cr-task cr-send-task');box.append(node('strong',null,task.previous?(task.previous.Affectation_Anterieure_ACL===true?'Nouvelle version après transfert — à transmettre':'Correction enregistrée — à transmettre'):'Compte rendu — à transmettre'));
+ const feedback=node('p','hint');feedback.setAttribute('role','status');let candidates;try{candidates=D.recipients(r,state.entretiens,state.crPersons,task.previous);}catch(err){box.append(node('p','hint',String(err.message||err)));const link=node('button','btn btn-light','Ouvrir la rubrique Personnes');link.type='button';link.addEventListener('click',()=>showDossier(d.id,'personnes'));box.append(link);parent.append(box);return;}
+ const who=node('label',null,'Déclarant destinataire');const select=node('select');select.required=true;if(candidates.length>1)select.append(new Option('Choisir un déclarant',''));for(const x of candidates)select.append(new Option(x.label+' · '+x.email,String(x.id)));who.append(select);box.append(who,node('small','hint','Courriel récupéré depuis la fiche personne.'));
+ const label=node('label',null,'Date de fin d’accès');const date=node('input');date.type='date';date.required=true;const datePlus=n=>{const x=new Date();x.setDate(x.getDate()+n);return localDate(x);};date.min=datePlus(1);date.value=datePlus(30);label.append(date);box.append(label);const durations=node('div','hint');for(const n of [7,15,30,60]){const shortcut=node('button','btn btn-light','+'+n+' jours');shortcut.type='button';shortcut.addEventListener('click',()=>{date.value=datePlus(n);});durations.append(shortcut);}box.append(durations,node('small','hint','La date est modifiable à chaque transmission. Une préparation non publiée à une autre date est conservée dans l’historique.'));const b=node('button','btn','Publier et préparer le courriel');b.type='button';b.addEventListener('click',async()=>{if(ui.busy||!canRetransmit(d,r))return;if(!select.reportValidity()||!date.reportValidity())return;const recipient=candidates.find(x=>String(x.id)===select.value);if(!recipient)return;if(!confirm('Mettre la version '+r.Version+' à disposition de '+recipient.email+' et préparer son courriel ? Vous devrez ensuite envoyer le message depuis votre messagerie.'))return;let published=null;try{quickBusy(true);b.disabled=true;set(feedback,'Contrôle et publication…');published=await D.send(grist.docApi,r,recipient,date.value,task.previous);}catch(err){set(feedback,'Publication non confirmée : '+String(err?.message||err));status('Vérifiez les données et actualisez avant de réessayer.',true);quickBusy(false);return;}try{await reload();let draft=null,error=null;try{draft=await window.SigmaCRCourriels.preparePublished(grist.docApi,r,published);}catch(e){error=e.message||e;}status('Compte rendu publié. '+(draft?'Courriel prêt à ouvrir dans votre messagerie.':'Préparation du courriel indisponible. Aucun nouvel envoi du CR nécessaire.'));const info=renewalInfo(r);publicationMailDialog(draft,error,info&&info.pub.Acces_Actif_ACL===true?{kind:"declarant",actor:shareIdentity(),id:info.pub.id,recipient:info.pub.Destinataire_Email,version:info.pub.Version,allowed:()=>!ui.techOwner&&shareIdentity()===d.EC_Email&&quickEnabled()}:null);}catch(e){status('Compte rendu publié. Courriel non préparé : '+String(e.message||e)+'. Ne republiez pas le CR.',true);}finally{quickBusy(false);}});box.append(b,feedback);parent.append(box);
+}
+// V2.9.3.1.1.1 — présentation uniquement, droits de publication inchangés.
+const taskGroups=[['correction','Comptes rendus à corriger ou reprendre'],['send','Comptes rendus à transmettre'],['pending','En attente de signature'],['expiring','Accès expirant dans les 7 jours'],['expired','Accès expirés ou suspendus sans décision'],['signed','Comptes rendus signés'],['report-correction','Rapports à corriger']];
+const taskOpened=new Set();let taskPage=1;
+function crTaskDataAvailable(){return [state.dossiers,state.entretiens,state.cr,state.crPublications,state.crDecisions].every(Array.isArray)&&!!window.SigmaCRCorrection&&!!window.SigmaCRPublication;}
+function collectTasks(){const T=window.SigmaCRTasks;if(!T)return null;const crAvailable=crTaskDataAvailable(),corrections=reportCorrectionQueue();if(!crAvailable&&corrections===null)return null;
+ const out=[];for(const e of (crAvailable?state.entretiens:[])){if(e.Annule_ACL!==false)continue;const d=dossierById(e.Dossier);if(!d||!ownDossier(d))continue;const r=latestCR(e.id);if(!r)continue;const info=correctionInfo(r);let kind=null;
+ if(['correction','reprise'].includes(info.kind)&&documentCopyWritable({r,d,e},'cr')&&quickEnabled())kind='correction';else if(canRetransmit(d,r))kind='send';else if(info.kind==='signed')kind='signed';else if(info.kind==='pending'&&d.Statut!=='Clôturé'){const renewal=renewalInfo(r);if(renewal)kind=renewal.kind;else if(state.crPublications.some(p=>p.Identifiant_Document===r.Identifiant_Metier&&p.Acces_Actif_ACL===true))kind='pending';}if(!kind)continue;
+ const pub=state.crPublications.find(p=>p.Identifiant_Document===r.Identifiant_Metier);const dec=pub&&state.crDecisions.find(x=>Number(x.Consultation)===Number(pub.id));out.push({kind,d,e,r,label:dossierLabel(d.id)+' · '+childLabel(e,'Entretien #'+e.id),date:info.kind==='reprise'?info.label:info.date||(renewalInfo(r)?'Fin d’accès : '+renewalInfo(r).expiry.split('-').reverse().join('/'):'') ,time:T.timestamp(dec?.Date_Decision)||T.timestamp(pub?.Date_Publication)||T.timestamp(r.Date_Creation)});}
+ for(const {d,r} of (corrections||[]))out.push({kind:'report-correction',d,r,label:dossierLabel(d.id)+' · '+val(r.Titre,'Rapport'),date:'Correction demandée par le RC',time:T.timestamp(r.Date_Creation)});
+ return T.sort(out);}
+function taskRow(t){const row=node('div','sigma-task-row'),info=node('div','sigma-task-info');info.append(node('strong',null,t.label),node('small',null,'Version '+t.r.Version+' · '+taskGroups.find(x=>x[0]===t.kind)[1]));if(t.date)info.append(node('small',null,t.date));const b=node('button','btn btn-light',t.kind==='correction'&&correctionInfo(t.r).kind==='reprise'?'Ouvrir pour reprendre':['correction','report-correction'].includes(t.kind)?'Ouvrir pour corriger':t.kind==='send'?'Ouvrir pour transmettre':'Consulter');b.type='button';b.addEventListener('click',()=>{if(ui.busy||((openedEditors.size||hasDraft())&&!abandonEditors()))return;if(t.kind==='report-correction'){if(!reportCorrectionQueue()?.some(x=>x.r.id===t.r.id)){status('Ce rapport n’est plus à corriger ou n’est plus accessible. Actualisez.',true);return;}openDocument('rapports',t.r.id);return;}if(showDossier(t.d.id,'entretiens')){const group=[...$('dossier-entretiens').querySelectorAll('details[data-entretien]')].find(g=>g.dataset.entretien===String(t.e.id));if(group)group.open=true;if(['send','pending','expiring','expired'].includes(t.kind)&&group){group.scrollIntoView?.({behavior:'smooth',block:'start'});group.querySelector('summary')?.focus();}else openDocument('cr',t.r.id);}});row.append(info,b);return row;}
+function openTaskList(kind){const f=$('task-filter'),q=$('task-search');if(f)f.value=kind;if(q)q.value='';taskPage=1;nav('taches');}
+function renderTaskHome(){const root=$('home-task-groups');if(!root)return;root.replaceChildren();const tasks=collectTasks();if(!tasks||!crTaskDataAvailable()){empty(root,'Suivi des comptes rendus indisponible. Actualisez les données.');return;}for(const [kind,title] of taskGroups){if(kind==='report-correction')continue;const rows=tasks.filter(t=>t.kind===kind),details=node('details','sigma-task-group'),summary=node('summary');summary.append(node('span',null,title),node('span','sigma-task-count task-'+kind,String(rows.length)));details.open=taskOpened.has(kind);details.addEventListener('toggle',()=>{if(details.open)taskOpened.add(kind);else taskOpened.delete(kind);});const content=node('div','sigma-task-content');for(const t of rows.slice(0,5))content.append(taskRow(t));if(!rows.length)empty(content,'Aucune tâche dans cette rubrique.');if(rows.length>5){const all=node('button','btn btn-light','Voir les '+rows.length+' éléments');all.type='button';all.addEventListener('click',()=>openTaskList(kind));content.append(all);}details.append(summary,content);root.append(details);}}
+function renderTaskPage(){const root=$('task-list'),T=window.SigmaCRTasks;if(!root||!T)return;root.replaceChildren();const tasks=collectTasks();if(!tasks){empty(root,'Suivi indisponible. Actualisez les données.');set($('task-count'),'');set($('task-page'),'');$('task-prev').disabled=$('task-next').disabled=true;return;}const correctionUnavailable=reportCorrectionQueue()===null,crUnavailable=!crTaskDataAvailable();const rows=T.filter(tasks,$('task-filter').value,$('task-search').value),p=T.paginate(rows,taskPage,Number($('task-size').value));taskPage=p.page;set($('task-count'),rows.length+' élément(s)'+(correctionUnavailable?' · Rapports à corriger indisponibles':'')+(crUnavailable?' · Comptes rendus indisponibles':''));set($('task-page'),'Page '+p.page+' / '+p.pages);$('task-prev').disabled=p.page<=1;$('task-next').disabled=p.page>=p.pages;for(const t of p.items)root.append(taskRow(t));if(!rows.length)empty(root,correctionUnavailable&&['all','report-correction'].includes($('task-filter').value)?'Rapports à corriger indisponibles. Actualisez les données.':crUnavailable&&$('task-filter').value!=='report-correction'?'Comptes rendus indisponibles. Actualisez les données.':'Aucune tâche correspondante.');}
+function initTaskPage(){for(const id of ['task-search','task-filter','task-size'])$(id)?.addEventListener(id==='task-search'?'input':'change',()=>{taskPage=1;renderTaskPage();});$('task-prev')?.addEventListener('click',()=>{taskPage--;renderTaskPage();});$('task-next')?.addEventListener('click',()=>{taskPage++;renderTaskPage();});}
+function latestCR(id){try{return window.SigmaCRCorrection.latest(state.cr,id);}catch{return null;}}
+function correctionContext(r){const panel=$("quick-cr-correction");if(!panel)return;panel.replaceChildren();panel.hidden=!r;if(!r)return;const info=correctionInfo(r);panel.append(node("strong",null,"Version "+r.Version+" reprise · "+info.label));if(info.observations){const obs=node("p",null,info.observations);obs.style.whiteSpace="pre-wrap";panel.append(node("p","hint","Observations du déclarant"),obs);}if(info.date)panel.append(node("p","hint",info.date));}
+function quickVersionHint(){const id=Number($('quick-cr-entretien').value);const el=$('quick-cr-version');if(!id||!E||!state.cr){set(el,'Sélectionner un entretien pour créer une version.');return;}
+ const v=E.versionState(state.cr,id);set(el,v.duplicateVersions.length?'ALERTE : versions en doublon, ne pas créer de nouvelle version.':'Prochaine version estimée : '+v.nextVersion+' (recontrôlée avant écriture).');}
+async function saveQuickEntretien(ev){ev.preventDefault();if(ui.busy||!quickEnabled()||!E||ui.selected===null)return;
+ const dossier=(state.dossiers||[]).find(d=>Number(d.id)===Number(ui.selected));if(!activityWritable(dossier))return;
+ try{const withCR=combinedEntretien,metaBefore=combinedMeta();const texte=$('quick-e-cr-text').value.trim();if(withCR&&(!texte||!window.SigmaDocumentLimites.valid(texte,'CR')||!documentWritable(dossier)))throw Error('Compte rendu obligatoire, limite documentaire dépassée ou rédaction non autorisée.');const payload=E.entretien({Dossier:String(dossier.id),Date_Entretien:$('quick-e-date').value,Type:$('quick-e-type').value,Modalite:$('quick-e-modalite').value,Observation_Non_Nominative:$('quick-e-observation').value},state.dossiers);
+ quickBusy(true);quickMessage('Enregistrement de l’entretien…');const current=E.rows(await grist.docApi.fetchTable(E.TABLES.dossiers)).find(x=>sameId(x.id,dossier.id));if(!activityWritable(current)||!E.canCreateEntretien(current)||current.EC_Email!==dossier.EC_Email||(withCR&&!documentWritable(current)))throw Error('Dossier ou droits modifiés. Actualisez.');const linked=JSON.parse(metaBefore).rdv;if(linked){const [rd,ed,dd]=await Promise.all([grist.docApi.fetchTable(METIER_TABLES.rdv),grist.docApi.fetchTable(E.TABLES.entretiens),grist.docApi.fetchTable(E.TABLES.dossiers)]);const r=E.rows(rd).find(x=>sameId(x.id,linked)),fresh=E.rows(ed),fd=E.rows(dd).find(x=>sameId(x.id,dossier.id));if(!Object.prototype.hasOwnProperty.call(ed,'Rendez_Vous')&&!fresh.some(x=>Object.prototype.hasOwnProperty.call(x,'Rendez_Vous')))throw Error('Configuration du lien rendez-vous manquante.');if(!linkedRdvEligible(r,fd,fresh))throw Error('Rendez-vous modifié, déjà associé ou non autorisé. Actualisez.');payload.Rendez_Vous=linked;}const actions=withCR?[['AddRecord',E.TABLES.entretiens,-1,payload],['AddRecord',E.TABLES.cr,null,{Entretien:-1,Version:1,Etat:'Brouillon',Auteur_Email:payload.EC_Email,Texte:texte}]]:[['AddRecord',E.TABLES.entretiens,null,payload]];
+ if(withCR)actions.push(...await draftFinalActions('quick-entretien'));
+ if(metaBefore!==combinedMeta()||withCR!==combinedEntretien||(withCR&&texte!==$('quick-e-cr-text').value.trim()))throw Error('Saisie modifiée pendant l’enregistrement. Réessayez.');
+ await grist.docApi.applyUserActions(actions);
+ closeEditor('quick-entretien');await reload();showDossier(dossier.id,'entretiens');quickMessage(withCR?'Entretien et compte rendu V01 enregistrés.':'Entretien créé. Identité du créateur et droits à contrôler dans Grist.');
+ }catch(err){quickMessage('Entretien refusé : '+(err?.message||err),true);}finally{quickBusy(false);}}
+async function saveQuickCR(ev){ev.preventDefault();if(ui.busy||!quickEnabled()||!E||!documentSeriesWritable(selectedDossier(),state.cr,'Entretien',$('quick-cr-entretien').value))return;
+ const entretienId=Number($('quick-cr-entretien').value),e=(state.entretiens||[]).find(e=>Number(e.id)===entretienId);
+ if(!window.SigmaParcoursMetier?.crWritable(e)||!Number.isSafeInteger(entretienId)||entretienId<1||Number(e.Dossier)!==Number(ui.selected)){quickMessage('Entretien non accessible ou ne correspondant pas au dossier.',true);return;}
+ const dossierId=Number(ui.selected);
+ try{if(!Array.isArray(state.cr))throw Error('Comptes rendus non accessibles.');
+ const baseline=E.versionState(state.cr,entretienId).fingerprint;if(ui.crCopy&&(ui.crCopy.entretien!==entretienId||ui.crCopy.fingerprint!==baseline))throw Error('La version de référence a changé. Conservez votre texte et actualisez.');quickBusy(true);quickMessage('Contrôle de la version la plus récente…');
+ const [crData,dData,eData]=await Promise.all([grist.docApi.fetchTable(E.TABLES.cr),grist.docApi.fetchTable(E.TABLES.dossiers),grist.docApi.fetchTable(E.TABLES.entretiens)]);
+ const fresh=E.rows(crData), ds=E.rows(dData), es=E.rows(eData);const fd=ds.find(x=>sameId(x.id,dossierId)),fe=es.find(x=>sameId(x.id,entretienId));if(!documentSeriesWritable(fd,fresh,'Entretien',entretienId)||!window.SigmaParcoursMetier?.crWritable(fe)||!sameId(fe.Dossier,dossierId)||fe.EC_Habilite_ACL!==true||fe.EC_Email_ACL!==fd.EC_Email)throw Error('Droits ou entretien modifiés. Actualisez.');
+ const payload=E.prepareVersion({Entretien:String(entretienId),Texte:$('quick-cr-texte').value},es,fresh,baseline);
+ const draftActions=await draftFinalActions('quick-cr');
+ if(payload.Texte!==$('quick-cr-texte').value.trim()||!sameId($('quick-cr-entretien').value,entretienId))throw Error('Saisie modifiée pendant l’enregistrement. Réessayez.');
+ await grist.docApi.applyUserActions([['AddRecord',E.TABLES.cr,null,payload],...draftActions]);
+ closeEditor('quick-cr');await reload();showDossier(dossierId,'cr');
+ const verified=E.versionState(state.cr||[],entretienId);quickMessage(verified.duplicateVersions.length?'ALERTE : doublons de versions détectés, suspendre les écritures.':'Compte rendu enregistré en brouillon — version '+payload.Version+'.',!!verified.duplicateVersions.length);
+ }catch(err){quickMessage('Compte rendu refusé : '+(err?.message||err),true);}finally{quickBusy(false);}}
+function fillEntry(kind){const s=$('entry-'+kind),prior=s.value;s.replaceChildren(new Option('— Choisir un dossier accessible —',''));for(const d of C.sorted(state.dossiers).filter(kind==='rapports'?d=>documentSeriesWritable(d,state.rapports,'Dossier',d.id):kind==='entretiens'?activityWritable:documentWritable))s.add(new Option(dossierLabel(d.id)+' · '+val(d.Statut),String(d.id)));if([...s.options].some(o=>o.value===prior))s.value=prior;const b=document.querySelector('[data-entry="'+kind+'"]');b.disabled=!quickEnabled()||!s.value||ui.busy;const panel=b.closest('.panel');if(panel)panel.hidden=!s.options.length||s.options.length===1||!quickEnabled();}
+function documentRecord(kind,id){if(roleNavigation().dossiers!==true)return null;const r=(state[kind]||[]).find(x=>Number(x.id)===Number(id));if(!r)return null;const e=kind==='cr'?(state.entretiens||[]).find(x=>Number(x.id)===Number(r.Entretien)):null;const d=(state.dossiers||[]).find(x=>Number(x.id)===Number(kind==='cr'?e?.Dossier:r.Dossier));return d?{r,d,e}:null;}
+function documentCopyWritable(x,kind){if(kind==='rapports')return !!(x&&documentSeriesWritable(x.d,state.rapports,'Dossier',x.d.id)&&window.SIGMA_RAPPORTS_CONFIG?.TEST_WRITES_ENABLED);if(kind==='cr'&&(!x||latestCR(x.e?.id)?.id!==x.r.id||['signed','pending'].includes(correctionInfo(x.r).kind)))return false;return Boolean(x&&documentSeriesWritable(x.d,state[kind],kind==='cr'?'Entretien':'Dossier',kind==='cr'?x.e?.id:x.d.id)&&(manageDossier(x.d)||x.r.Etat==='Brouillon')&&x.d.EC_Habilite_ACL===true&&(kind!=='rapports'||window.SIGMA_RAPPORTS_CONFIG?.TEST_WRITES_ENABLED));}
+function resetDocumentPrompt(){set($('document-feedback'),'');$('document-confirm-copy').hidden=true;}
+function closeDocument(){ui.document=null;const dlg=$('document-dialog');window.SigmaRapportCircuitUI?.clear(dlg);if(dlg.open)dlg.close();resetDocumentPrompt();for(const id of ['document-title','document-meta','document-body'])set($(id),'');}
+function openDocument(kind,id){const x=documentRecord(kind,id);if(!x){status('Document ou entretien lié non accessible. Actualisez les données.',true);return;}resetDocumentPrompt();ui.document={kind,id};const dialog=$('document-dialog'),body=$('document-body'),actions=$('document-version-actions');if(kind==='rapports')dialog.insertBefore(actions,body);else dialog.insertBefore(actions,$('document-feedback'));set($('document-title'),childLabel(x.r,(kind==='cr'?'Compte rendu':'Rapport')+' · version '+val(x.r.Version)));set($('document-meta'),dossierLabel(x.d.id)+' · '+(kind==='cr'?crDisplayStatus(x.r):window.SigmaRapportsCore.stateLabel(x.r))+(kind==='rapports'?' · '+val(x.r.Titre):' · '+childLabel(x.e,'Entretien #'+x.e.id))+' · '+versionTrace(x.r));window.SigmaRedaction ? window.SigmaRedaction.render($('document-body'),x.r.Texte||'Aucun contenu accessible.') : set($('document-body'),x.r.Texte||'Aucun contenu accessible.');$('document-copy-version').textContent=kind==='cr'&&correctionInfo(x.r).kind==='reprise'?'Reprendre le compte rendu après transfert':kind==='cr'&&correctionInfo(x.r).kind==='correction'?'Corriger le compte rendu':kind==='rapports'&&x.r.Etat_Circuit_ACL===window.SigmaCircuitRapport?.STATES.REJECTED&&x.r.Version_Courante_ACL===true?'Corriger le rapport — nouvelle version':kind==='rapports'&&x.r.Version_Courante_ACL===true?'Modifier le rapport — nouvelle version':"Utiliser comme base d'une nouvelle version";$('document-copy-version').hidden=!documentCopyWritable(x,kind);$('document-copy-version').disabled=!documentCopyWritable(x,kind)||!quickEnabled()||ui.busy;if(!$('document-dialog').open)$('document-dialog').showModal();if(kind==='rapports')dialog.scrollTop=0;window.SigmaRapportCircuitUI?.clear($('document-dialog'));if(kind==='rapports')window.SigmaRapportCircuitUI?.mount($('document-dialog'),grist.docApi,x.r.id,async()=>{const reopen=ui.document?.kind==='rapports'&&ui.document?.id===x.r.id;await reload();if(reopen&&documentRecord('rapports',x.r.id))openDocument('rapports',x.r.id);},{readOnly:ui.techOwner,before:actions});window.SigmaExportWord?.mount($('document-dialog'),kind==='cr'?'CR':'Rapport',x.r);if(window.SigmaExportPdf?.mount){window.SigmaExportPdf.mount($('document-dialog'),kind==='cr'?'CR':'Rapport',x.r);}else{const panel=$('document-dialog');panel.querySelector('.sigma-pdf-action')?.remove();const notice=document.createElement('p');notice.className='sigma-pdf-action hint';notice.setAttribute('role','status');notice.textContent='Export PDF indisponible : module non chargé. Actualisez SIGMA (Ctrl + F5).';const body=panel.querySelector('#document-body,#rapport-texte,#cr-detail-text,#report-body');if(body&&body.parentNode===panel)panel.insertBefore(notice,body);else panel.append(notice);}}
+function copyReportVersion(){const k=ui.document;if(!k)return;const x=documentRecord(k.kind,k.id);if(!x||ui.busy||!quickEnabled()||!documentCopyWritable(x,k.kind))return;if(k.kind==='rapports'&&x.r.Version_Courante_ACL!==true&&!confirm('Cette version est historique. Utiliser son contenu comme base de la prochaine version ? Les versions existantes seront conservées.'))return;if(Number(ui.selected)===Number(x.d.id)&&(k.kind==='cr'?$('quick-cr-texte').value:($('quick-r-title').value||$('quick-r-text').value))&&!confirm('Remplacer la saisie non enregistrée ?'))return;if(!showDossier(x.d.id,k.kind))return;closeDocument();if(!openEditor(k.kind==='cr'?'quick-cr':'quick-report',false))return;dirtyEditors.add(k.kind==='cr'?'quick-cr':'quick-report');if(k.kind==='cr'){$('quick-cr-entretien').value=String(x.e.id);ui.previousEntretien=String(x.e.id);$('quick-cr-texte').value=x.r.Texte||'';quickVersionHint();updateQuickControls();$('quick-cr-texte').focus();}else{$('quick-r-title').value=x.r.Titre||'';$('quick-r-text').value=x.r.Texte||'';$('quick-r-text').focus();}}
+function copyDocumentVersion(confirmed=false){
+ const k=ui.document;if(!k)return;if(k.kind!=='cr'){copyReportVersion();return;}
+ const x=documentRecord('cr',k.id),feedback=$('document-feedback');
+ if(!x||!x.e||ui.busy||!quickEnabled()||!documentCopyWritable(x,k.kind)){set(feedback,'Reprise indisponible : vérifiez les droits et actualisez les données.');return;}
+ const different=Number(ui.selected)!==Number(x.d.id);
+ if(!confirmed&&(different?hasDraft():$('quick-cr-texte').value.trim())){set(feedback,different?'Une saisie du dossier précédent sera abandonnée. Confirmer la reprise ?':'Le texte non enregistré sera remplacé. Confirmer la reprise ?');$('document-confirm-copy').hidden=false;return;}
+ // Fermer la modale avant la navigation et le focus du formulaire.
+ closeDocument();
+ try{
+ if(!showDossier(x.d.id,'cr',confirmed))throw Error('Le dossier ne peut pas être ouvert.');
+ if(!openEditor('quick-cr',false))throw Error('Rédaction non autorisée.');
+ dirtyEditors.add('quick-cr');
+ const select=$('quick-cr-entretien');
+ if(!Array.from(select.options).some(o=>o.value===String(x.e.id)))throw Error('Entretien associé non proposé. Actualisez les données.');
+ select.value=String(x.e.id);ui.previousEntretien=select.value;ui.crCopy={entretien:Number(x.e.id),fingerprint:E.versionState(state.cr,x.e.id).fingerprint};$('quick-cr-texte').value=x.r.Texte||'';correctionContext(x.r);quickVersionHint();updateQuickControls();
+ quickMessage('Texte de la version '+val(x.r.Version)+' repris. Enregistrez pour créer une nouvelle version.');
+ $('quick-cr').scrollIntoView?.({block:'start'});$('quick-cr-texte').focus();
+ }catch(err){status('Reprise du compte rendu impossible : '+(err?.message||err),true);}
+}
+function linkedRdvEligible(r,d,entretiens){return Boolean(r&&d&&E.canCreateEntretien(d)&&Array.isArray(entretiens)&&quickEnabled()&&initialWritable(d)&&sameId(r.Dossier,d.id)&&r.Statut==='Terminé'&&r.Dossier_Modifiable_ACL===true&&Number(r.Debut)>0&&!entretiens.some(e=>sameId(e.Rendez_Vous,r.id)));}
+function startLinkedEntretien(id,withCR=true){const d=selectedDossier(),r=(state.rdv||[]).find(x=>sameId(x.id,id));if(ui.busy||!linkedRdvEligible(r,d,state.entretiens)||!abandonEditors())return;selectDetail('entretiens');if(!openEditor('quick-entretien',false))return;setEntretienMode(withCR);const parts=new Intl.DateTimeFormat('fr-FR',{timeZone:'Europe/Paris',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(Number(r.Debut)*1000));const part=k=>parts.find(p=>p.type===k).value;$('quick-e-date').value=part('year')+'-'+part('month')+'-'+part('day');$('quick-e-modalite').value=r.Modalite||'';$('quick-e-type').value=(state.entretiens||[]).some(e=>sameId(e.Dossier,d.id))?'Entretien de suivi':'Premier entretien';$('quick-e-rdv').value=String(r.id);set($('quick-e-rdv-label'),'Rendez-vous associé : '+childLabel(r,'RDV #'+r.id));dirtyEditors.add('quick-entretien');$('quick-e-date').focus();}
+function startEntretienCR(id){const previous=latestCR(id);if(previous){openDocument('cr',previous.id);return;}const d=selectedDossier();if(ui.busy||!documentSeriesWritable(d,state.cr,'Entretien',id)||!abandonEditors())return;selectDetail('entretiens');if(!openEditor('quick-cr',false))return;const select=$('quick-cr-entretien');if(!Array.from(select.options).some(o=>o.value===String(id)))return;select.value=String(id);ui.previousEntretien=select.value;quickVersionHint();updateQuickControls();$('quick-cr-texte').focus();}
+function renderCombinedEntretiens(d,related){const root=$('dossier-entretiens');const open=new Set([...root.querySelectorAll('details[open]')].map(x=>x.dataset.entretien));root.replaceChildren();if(!Array.isArray(state.entretiens)){empty(root,'Entretiens non accessibles.');return;}if(!related.entretiens.length){empty(root,'Aucun entretien accessible.');return;}for(const e of [...related.entretiens].sort((a,b)=>Number(b.Date_Entretien)-Number(a.Date_Entretien)||b.id-a.id)){const group=node('details','cr-history-group');group.dataset.entretien=String(e.id);group.open=open.has(String(e.id));const versions=Array.isArray(state.cr)?related.cr.filter(r=>sameId(r.Entretien,e.id)).sort((a,b)=>Number(b.Version)-Number(a.Version)||b.id-a.id):null;const summary=node('summary','entretien-summary');const header=node('span','entretien-summary-main');header.append(node('strong',null,childLabel(e,'Entretien #'+e.id)),node('span','entretien-summary-meta',[C.formatDate(e.Date_Entretien),val(e.Type)].join(' · ')));const docStatus=e.Annule_ACL===true?'Annulé — historique conservé':versions===null?'CR indisponibles':versions.length?versions.length+(versions.length===1?' version':' versions')+' · '+crDisplayStatus(versions[0]):'CR à rédiger';summary.append(header,node('span','entretien-summary-status '+(versions?.length?crStatusClass(versions[0]):''),docStatus));group.append(summary,item('Consulter l’entretien',[e.Modalite,entretienTrace(e)].filter(Boolean).join(' · '),null,()=>openEntretien(e.id)));renderAnnulation(group,d,e);if(versions===null)empty(group,'Comptes rendus non accessibles.');else{for(const [i,r] of versions.entries()){const row=item(childLabel(r,'Version '+r.Version), (i===0?'Dernière version visible':'Historique')+' · '+versionTrace(r),crDisplayStatus(r),()=>openDocument('cr',r.id));row.querySelector('.chip')?.classList.add(crStatusClass(r));group.append(row);}if(documentSeriesWritable(d,state.cr,'Entretien',e.id)&&quickEnabled()){const last=versions[0],info=last?correctionInfo(last):null;if(info){group.append(node('p','cr-status '+crStatusClass(last),info.label));if(info.observations){const obs=node('p','hint',info.observations);obs.style.whiteSpace='pre-wrap';group.append(obs);}}const b=node('button',info?.kind==='correction'?'btn cr-correct-action':'btn btn-light',info?.kind==='correction'?'Corriger le compte rendu':versions.length?'Reprendre le dernier compte rendu':'Rédiger le compte rendu');b.hidden=!!last&&(!documentCopyWritable({r:last,d,e},'cr'));b.type='button';b.addEventListener('click',()=>startEntretienCR(e.id));group.append(b);if(last){transmissionControl(group,d,last);renewalControl(group,d,last);}}}root.append(group);}}
+function renderCRGroups(root,entretiens,versions){
+ root.replaceChildren();if(!Array.isArray(state.cr)||!Array.isArray(state.entretiens)){empty(root,'Versions de CR non accessibles.');return;}
+ for(const e of C.sorted(entretiens)){
+ const d=(state.dossiers||[]).find(x=>Number(x.id)===Number(e.Dossier));if(!d)continue;
+ const group=node('section','cr-history-group');group.append(node('h4',null,dossierLabel(d.id)+' · '+childLabel(e,'Entretien #'+e.id)+' · '+C.formatDate(e.Date_Entretien)));
+ const rows=versions.filter(r=>Number(r.Entretien)===Number(e.id)).sort((a,b)=>Number(b.Version)-Number(a.Version)||Number(b.id)-Number(a.id));
+ if(!rows.length)empty(group,'Aucun compte rendu accessible pour cet entretien.');
+ else for(const [i,r] of rows.entries()){const row=item('Version '+val(r.Version)+(i===0?' · Dernière version visible':' · Historique'),childLabel(r,'Compte rendu #'+r.id)+' · '+versionTrace(r),crDisplayStatus(r),()=>openDocument('cr',r.id));row.querySelector('.chip')?.classList.add(crStatusClass(r));group.append(row);}
+ if(rows.length){transmissionControl(group,d,rows[0]);renewalControl(group,d,rows[0]);}
+ root.append(group);
+ }if(!root.children.length)empty(root,'Aucun entretien accessible.');
+}
+function renderCR(){fillEntry('cr');renderCRGroups($('cr-list'),state.entretiens,state.cr||[]);}
+async function saveQuickReport(ev){ev.preventDefault();const R=window.SigmaRapportsCore;if(ui.busy||!quickEnabled()||!window.SIGMA_RAPPORTS_CONFIG?.TEST_WRITES_ENABLED||!R||!Array.isArray(state.rapports))return;const id=Number(ui.selected),d=(state.dossiers||[]).find(x=>Number(x.id)===id);if(!documentSeriesWritable(d,state.rapports,'Dossier',id))return;try{const session=reportEditBaseline;if(!session||session.dossier!==id||session.actor!==shareIdentity())throw Error('Contexte de rédaction modifié. Rouvrez le rapport.');const baseline=session.fingerprint;quickBusy(true);const fresh=R.rows(await grist.docApi.fetchTable(R.TABLES.rapports));const ds=R.rows(await grist.docApi.fetchTable(R.TABLES.dossiers));if(!documentSeriesWritable(ds.find(x=>Number(x.id)===id),fresh,'Dossier',id))throw Error('Dossier non modifiable ou dernière version protégée.');const payload=R.prepare({Dossier:String(id),Titre:$('quick-r-title').value,Texte:$('quick-r-text').value},ds,fresh,baseline,session.actor);const draftActions=await draftFinalActions('quick-report');if(payload.Texte!==$('quick-r-text').value.trim()||payload.Titre!==$('quick-r-title').value.trim())throw Error('Saisie modifiée pendant l’enregistrement. Réessayez.');await grist.docApi.applyUserActions([['AddRecord',R.TABLES.rapports,null,payload],...draftActions]);closeEditor('quick-report');await reload();showDossier(id,'rapports');const duplicates=R.versionState(state.rapports||[],id).duplicates;quickMessage(duplicates.length?'ALERTE : versions en doublon. Suspendre les écritures.':'Rapport enregistré — version '+payload.Version,!!duplicates.length);}catch(e){quickMessage('Rapport refusé : '+(e?.message||e),true);}finally{quickBusy(false);}}
+function renderEntretiens(){fillEntry('entretiens');const list=$('entretien-list');list.replaceChildren();const arr=state.entretiens;set($('entretien-counter'),arr===null?'Indisponible':arr.length+' entretien(s)');if(arr===null){empty(list,'Entretiens non accessibles.');return;}if(!arr.length){empty(list,'Aucun entretien accessible.');return;}for(const e of C.sorted(arr)){const versions=(state.cr||[]).filter(r=>Number(r.Entretien)===Number(e.id));list.append(item(childLabel(e,'Entretien #'+e.id)+' · '+dossierLabel(e.Dossier),'Date : '+C.formatDate(e.Date_Entretien)+' · '+versions.length+' version(s) de CR visible(s) · '+entretienTrace(e),val(e.Type,'Entretien'),()=>openEntretien(e.id)));}}
+function showReport(id){const r=(state.rapports||[]).find(x=>Number(x.id)===Number(id));if(!r)return;ui.report=id;nav('rapports');const detail=$('rapport-detail');detail.hidden=false;set($('rapport-titre'),childLabel(r,'Rapport #'+r.id+' · version '+val(r.Version))+' · '+val(r.Titre,'Sans titre'));window.SigmaRedaction ? SigmaRedaction.render($('rapport-texte'),r.Texte||'Aucun contenu accessible.') : set($('rapport-texte'),r.Texte||'Aucun contenu accessible.');window.SigmaExportWord?.mount(detail,'Rapport',r);if(window.SigmaExportPdf?.mount){window.SigmaExportPdf.mount(detail,'Rapport',r);}else{const panel=detail;panel.querySelector('.sigma-pdf-action')?.remove();const notice=document.createElement('p');notice.className='sigma-pdf-action hint';notice.setAttribute('role','status');notice.textContent='Export PDF indisponible : module non chargé. Actualisez SIGMA (Ctrl + F5).';const body=panel.querySelector('#document-body,#rapport-texte,#cr-detail-text,#report-body');if(body&&body.parentNode===panel)panel.insertBefore(notice,body);else panel.append(notice);}detail.scrollIntoView?.({behavior:'smooth',block:'nearest'});}
+function renderRapports(){fillEntry('rapports');const list=$('rapports-list');list.replaceChildren();const arr=state.rapports;set($('rapport-counter'),arr===null?'Indisponible':arr.length+' rapport(s)');if(arr===null){$('rapport-detail').hidden=true;empty(list,'Rapports non accessibles selon vos habilitations.');return;}if(!arr.length){$('rapport-detail').hidden=true;empty(list,'Aucun rapport accessible.');return;}for(const r of C.sorted(arr))list.append(item(childLabel(r,'Rapport #'+r.id+' · version '+val(r.Version)),dossierLabel(r.Dossier)+' · '+val(r.Titre,'Sans titre')+' · '+versionTrace(r),window.SigmaRapportsCore.stateLabel(r),()=>openDocument('rapports',r.id)));const selected=arr.find(x=>x.id===ui.report);if(selected){$('rapport-detail').hidden=false;set($('rapport-titre'),childLabel(selected,'Rapport #'+selected.id+' · version '+val(selected.Version))+' · '+val(selected.Titre,'Sans titre'));set($('rapport-texte'),selected.Texte||'Aucun contenu accessible.');}else $('rapport-detail').hidden=true;}
+function configLink(title){const x=(window.SIGMA_ESPACE_CONFIG?.links||[]).find(x=>x.title===title);if(!x||typeof x.url!=='string')return null;try{const u=new URL(x.url);return u.protocol==='https:'?u.href:null;}catch{return null;}}
+function makeLink(title,url,cls){const a=node('a',cls,title);a.href=url;a.target='_blank';a.rel='noopener noreferrer';return a;}
+function positiveCount(value){const n=Number(value);return Number.isSafeInteger(n)&&n>=0?n:null;}
+function renderRC(){
+ const root=$('rc-syntheses'),feedback=$('rc-feedback');root.replaceChildren();feedback.replaceChildren();
+ const rows=state.rc;
+ if(rows===null){empty(feedback,'Synthèses RC indisponibles ou interdites par les ACL. Importer et sécuriser SIGMA_V2_RC_SYNTHESE_TEST avant d’activer ce module pour les collègues.');return;}
+ if(!rows.length){empty(feedback,'Aucune synthèse RC autorisée. Owner doit créer une synthèse avec le courriel du responsable habilité, sans données nominatives.');return;}
+ // Les ACL Grist sont seules responsables du filtrage ; le navigateur ne sélectionne pas d’utilisateur à partir d’un paramètre d’URL.
+ const unique=new Set();
+ for(const r of [...rows].sort((a,b)=>Number(b.Date_MAJ||0)-Number(a.Date_MAJ||0))){
+  const ident=String(r.Cellule_Code||'').trim();
+  if(!ident||unique.has(ident))continue;unique.add(ident);
+  const card=node('section','rc-cell');
+  const title=node('h3',null,'Cellule '+ident);
+  const last=node('p','hint','Situation déclarée au '+C.formatDate(r.Date_MAJ)+' · données renseignées et vérifiées par Owner');
+  card.append(title,last);
+  const fields=[['Dossiers suivis','Nb_Dossiers'],['Nouveaux','Nb_Nouveaux'],['En cours','Nb_En_Cours'],['Clôturés','Nb_Clotures'],['Sans EC désigné','Nb_Sans_EC']];
+  const metrics=node('div','rc-metrics');
+  for(const [label,key] of fields){const count=positiveCount(r[key]);metrics.append(metric(label,count===null?'—':String(count),'Synthèse autorisée'));}
+  card.append(metrics);
+  const numbers=fields.map(([,key])=>positiveCount(r[key]));
+  if(numbers[0]!==null&&numbers.slice(1,4).every(x=>x!==null)&&numbers.slice(1,4).reduce((a,v)=>a+v,0)!==numbers[0]){
+   card.append(node('p','rc-alert','Attention : le total ne correspond pas à la somme des statuts ; vérifier la synthèse avant diffusion.'));
+  }
+  root.append(card);
+ }
+ if(!root.childNodes.length)empty(feedback,'Synthèse vide ou invalide. Vérifier le code de cellule.');
+ const assign=$('rc-assignment-link');assign.replaceChildren();
+ const a=configLink('Dossiers et faits');if(a)assign.append(makeLink('Ouvrir le module des dossiers',a,'inline-link'));else empty(assign,'Module à configurer dans espace-metier-config.js.');
+ const org=$('rc-organisation-link');org.replaceChildren();
+ const o=configLink('Organisation et habilitations');if(o)org.append(makeLink('Ouvrir le module organisation',o,'inline-link'));else empty(org,'Module à configurer dans espace-metier-config.js.');
+}
+// V2.6.6 — le référentiel RC est la source de délégation. La synthèse RC ne donne aucun droit.
+function activeHabilitation(row){
+ const today=Math.floor(Date.now()/86400000)*86400;
+ return row&&row.Actif===true&&(!row.Date_Debut||Number(row.Date_Debut)<=today)&&(!row.Date_Fin||Number(row.Date_Fin)>=today);
+}
+function managedRcCells(){
+ if(ui.techOwner||!Array.isArray(state.cellules))return [];
+ return state.cellules.filter(c=>c.Archivee===false&&c.Composition_RC_UI_ACL===true);
+}
+// V2.6.9 — création contrôlée d'une cellule par l'administration centrale.
+// Le widget ne transmet que Code/Nom ; l'ACL Grist sur SIGMA_CELLULES reste obligatoire.
+// V2.7.1 — référentiel cellules : code immuable, nom modifiable, archivage réversible.
+// Ne jamais effacer une cellule référencée : l'archivage conserve les identifiants Grist.
+const ENT_TYPES=['Académie','Administration centrale','Établissement ESR','Établissement public national','Jeunesse et sports','Autre'];
+const ENT_MIN=['Éducation nationale','Enseignement supérieur et recherche','Jeunesse et sports','Multi-ministériel'];
+function centralOptions(id,values){const el=$(id);el.replaceChildren(new Option('— Choisir —',''));for(const v of values)el.add(new Option(v,v));}
+function entityLabel(e){return e?`${e.Nom||e.Code} · ${e.Type_Entite||'Type non renseigné'}`:'Entité non renseignée';}
+function entityById(id){return (state.entites||[]).find(e=>Number(e.id)===Number(id));}
+function centralError(id,msg){const el=$(id);el.setAttribute('aria-invalid','true');el.focus();throw Error(msg);}
+function clearCentralErrors(form){for(const el of $(form).querySelectorAll('[aria-invalid]'))el.removeAttribute('aria-invalid');}
+function resetCentralEntite(){ $('central-entite-form').reset();$('central-entite-id').value='';$('central-entite-code').readOnly=false;$('central-entite-cancel').hidden=true;set($('central-entite-save'),'Créer l’entité');clearCentralErrors('central-entite-form');}
+function editCentralEntite(e){if(!ui.centralAllowed||ui.busy)return;resetCentralEntite();$('central-entite-id').value=e.id;for(const [id,key] of [['code','Code'],['nom','Nom'],['type','Type_Entite'],['ministere','Ministere'],['territoire','Territoire']])$('central-entite-'+id).value=e[key]||'';$('central-entite-code').readOnly=true;$('central-entite-cancel').hidden=false;set($('central-entite-save'),'Enregistrer l’entité');$('central-entite-nom').focus();}
+function renderCentralEntites(){const panel=$('central-entites-panel'),list=$('central-entites-list');panel.hidden=!ui.centralAllowed;list.replaceChildren();if(!ui.centralAllowed){resetCentralEntite();return;}const ok=Array.isArray(state.entites)&&quickEnabled()&&!ui.busy;$('central-entite-save').disabled=!ok;if(!Array.isArray(state.entites)){empty(list,'Référentiel des entités inaccessible.');return;}for(const e of [...state.entites].sort((a,b)=>String(a.Nom).localeCompare(String(b.Nom),'fr'))){const row=node('div','record'),info=node('span','record-main'),actions=node('div','record-aside');info.append(node('strong',null,entityLabel(e)),node('small',null,[e.Code,e.Ministere,e.Territoire,e.Actif===true?'Active':'Inactive'].filter(Boolean).join(' · ')));row.append(info,actions);for(const [label,fn] of [['Modifier',()=>editCentralEntite(e)],[e.Actif===true?'Désactiver':'Réactiver',()=>toggleCentralEntite(e)]]){const b=node('button','btn btn-light',label);b.type='button';b.disabled=!ok;b.addEventListener('click',fn);actions.append(b);}list.append(row);}if(!state.entites.length)empty(list,'Aucune entité enregistrée.');}
+async function saveCentralEntite(ev){ev.preventDefault();if(ui.busy)return;const msg=$('central-entite-message');clearCentralErrors('central-entite-form');try{if(!ui.centralAllowed||!quickEnabled()||!Array.isArray(state.entites))throw Error('Référentiel inaccessible.');const id=Number($('central-entite-id').value||0),old=id?entityById(id):null,Code=$('central-entite-code').value.trim().toUpperCase(),Nom=$('central-entite-nom').value.trim(),Type_Entite=$('central-entite-type').value,Ministere=$('central-entite-ministere').value,Territoire=$('central-entite-territoire').value.trim();if(id&&!old)throw Error('Entité introuvable. Actualisez.');if(!/^[A-Z][A-Z0-9_-]{1,39}$/.test(Code)||old&&Code!==old.Code||state.entites.some(e=>e.id!==id&&String(e.Code).toUpperCase()===Code))centralError('central-entite-code','Code invalide, déjà utilisé ou modifié.');if(Nom.length<3||Nom.length>150)centralError('central-entite-nom','Nom : 3 à 150 caractères.');if(!ENT_TYPES.includes(Type_Entite))centralError('central-entite-type','Sélectionnez le type d’entité.');if(!ENT_MIN.includes(Ministere))centralError('central-entite-ministere','Sélectionnez le ministère.');if(Territoire.length>150)centralError('central-entite-territoire','Territoire : 150 caractères au maximum.');const data={Nom,Type_Entite,Ministere,Territoire};ui.busy=true;await grist.docApi.applyUserActions([old?['UpdateRecord',METIER_TABLES.entites,id,data]:['AddRecord',METIER_TABLES.entites,null,{Code,...data,Actif:true}]]);resetCentralEntite();await reload();set(msg,old?'Entité modifiée.':'Entité créée.');}catch(e){set(msg,'Enregistrement refusé : '+(e?.message||e));}finally{finishCentralWrite();}}
+async function toggleCentralEntite(e){if(ui.busy||!ui.centralAllowed||!quickEnabled())return;const msg=$('central-entite-message');try{if(e.Actif===true&&(!Array.isArray(state.cellules)||state.cellules.some(c=>Number(c.Entite)===Number(e.id))))throw Error('Désactivation impossible : une cellule est rattachée ou les dépendances sont indisponibles.');if(!confirm((e.Actif===true?'Désactiver ':'Réactiver ')+e.Nom+' ?'))return;ui.busy=true;await grist.docApi.applyUserActions([['UpdateRecord',METIER_TABLES.entites,e.id,{Actif:e.Actif!==true}]]);await reload();set(msg,'État de l’entité actualisé.');}catch(e){set(msg,e.message||e);}finally{finishCentralWrite();}}
+function fillCentralEntites(){const sel=$('central-cellule-entite'),prev=sel.value;sel.replaceChildren(new Option('— Choisir une entité —',''));for(const e of state.entites||[])if(e.Actif===true||String(e.id)===prev)sel.add(new Option(entityLabel(e)+(e.Actif===true?'':' · inactive'),String(e.id)));sel.value=prev;}
+function centralDate(v){return Number(v)>0?new Date(Number(v)*1000).toISOString().slice(0,10):'';}
+function resetCentralCelluleEditor(){
+ $('central-cellule-form').reset();$('central-cellule-edit-id').value='';
+ $('central-cellule-code').readOnly=false;clearCentralErrors('central-cellule-form');fillCentralEntites();
+ set($('central-cellule-save'),'Créer la cellule');
+ $('central-cellule-cancel').hidden=true;
+}
+function editCentralCellule(c){
+ if(!ui.centralAllowed||ui.busy)return;
+ $('central-cellule-edit-id').value=String(c.id);
+ $('central-cellule-code').value=String(c.Code||'');
+ $('central-cellule-code').readOnly=true;
+ $('central-cellule-nom').value=String(c.Nom||'');
+ fillCentralEntites();if(c.Entite&&!Array.from($('central-cellule-entite').options).some(o=>Number(o.value)===Number(c.Entite)))$('central-cellule-entite').add(new Option(entityLabel(entityById(c.Entite))+' · inactive ou indisponible',String(c.Entite)));$('central-cellule-entite').value=c.Entite||''; $('central-cellule-date').value=centralDate(c.Date_Creation);$('central-cellule-service').value=centralDate(c.Date_Service);$('central-cellule-perimetre').value=c.Perimetre||'';$('central-cellule-email').value=c.Contact_Email||'';$('central-cellule-tel').value=c.Contact_Telephone||'';set($('central-cellule-save'),'Enregistrer la cellule');
+ $('central-cellule-cancel').hidden=false;
+ $('central-cellule-nom').focus();
+}
+function renderCentralCellules(){
+ const panel=$('central-cellules-panel'),list=$('central-cellules-list'),message=$('central-cellules-message');
+ panel.hidden=!ui.centralAllowed;
+ if(!ui.centralAllowed)return;
+ const available=Array.isArray(state.cellules);fillCentralEntites();
+ $('central-cellule-save').disabled=ui.busy||!quickEnabled()||!available||!Array.isArray(state.entites);
+ list.replaceChildren();
+ if(!available){empty(list,'Table SIGMA_CELLULES non accessible. Vérifier les ACL centrales et son existence.');return;}
+ const records=[...state.cellules].sort((a,b)=>String(a.Code||'').localeCompare(String(b.Code||''),'fr'));
+ for(const c of records){
+  const code=String(c.Code||''),name=String(c.Nom||'');
+  const el=node('div','record'),info=node('span','record-main');
+  info.append(node('strong',null,code||'Code manquant'),node('small',null,(name||'Nom non renseigné')+(cellActive(c)?'':' · ARCHIVÉE')));info.append(node('small',null,entityLabel(entityById(c.Entite))),node('small',null,[c.Contact_Email,c.Contact_Telephone].filter(Boolean).join(' · ')));el.append(info);
+  const btn=node('button','btn btn-light','Modifier');btn.type='button';btn.disabled=ui.busy||!quickEnabled();btn.addEventListener('click',()=>editCentralCellule(c));el.append(btn);
+  const archive=node('button','btn btn-light',cellActive(c)?'Archiver':'Réactiver');archive.type='button';archive.disabled=ui.busy||!quickEnabled();archive.addEventListener('click',()=>setCelluleArchive(c,cellActive(c)));el.append(archive);
+  // Droit de suppression exclusivement pour l'Owner technique. Un Editor AN
+  // ne peut jamais obtenir D via une condition de dépendances côté widget.
+  if(ui.techOwner){
+   const del=node('button','btn btn-light','Supprimer définitivement');del.type='button';
+   del.disabled=ui.busy||!quickEnabled()||!CELL_DELETE;
+   del.addEventListener('click',()=>deleteCentralCellule(c));el.append(del);
+  }
+  list.append(el);
+ }
+ if(!records.length)empty(list,'Aucune cellule enregistrée.');
+ if(!message.textContent.trim())set(message,'« Supprimer définitivement » est réservé au compte Owner et uniquement après vérification des dépendances. Sinon, archiver la cellule.');
+}
+async function saveCentralCellule(event){event.preventDefault();if(ui.busy)return;const message=$('central-cellules-message');clearCentralErrors('central-cellule-form');
+ try{
+  if(!ui.centralAllowed||!quickEnabled()||!Array.isArray(state.cellules)||!Array.isArray(state.entites))throw Error('Administration centrale non autorisée ou référentiel inaccessible.');
+  const editId=Number($('central-cellule-edit-id').value||0),code=$('central-cellule-code').value.trim().toUpperCase(),nom=$('central-cellule-nom').value.trim(),previous=editId?state.cellules.find(c=>Number(c.id)===editId):null;
+  if(editId&&!previous)throw Error('Cellule introuvable : actualiser.');
+  if(!/^[A-Z][A-Z0-9_-]{1,39}$/.test(code)||previous&&code!==previous.Code||state.cellules.some(c=>Number(c.id)!==editId&&String(c.Code||'').toUpperCase()===code))centralError('central-cellule-code','Code invalide, déjà utilisé ou modifié.');
+  if(nom.length<3||nom.length>150)centralError('central-cellule-nom','Nom : entre 3 et 150 caractères.');
+  const Entite=Number($('central-cellule-entite').value),ent=entityById(Entite);if(!ent||ent.Actif!==true)centralError('central-cellule-entite','Sélectionnez une entité active.');
+  const Date_Creation=isoToEpoch($('central-cellule-date').value),Date_Service=isoToEpoch($('central-cellule-service').value);if(Date_Creation!==null&&Date_Service!==null&&Date_Service<Date_Creation)centralError('central-cellule-service','La mise en service ne peut précéder la création.');
+  const Perimetre=$('central-cellule-perimetre').value.trim(),Contact_Email=$('central-cellule-email').value.trim(),Contact_Telephone=$('central-cellule-tel').value.trim();if(Perimetre.length>4000)centralError('central-cellule-perimetre','Périmètre : 4000 caractères maximum.');if(Contact_Email.length>254||Contact_Email&&!$('central-cellule-email').validity.valid)centralError('central-cellule-email','Courriel de contact invalide.');if(Contact_Telephone.length>50)centralError('central-cellule-tel','Téléphone : 50 caractères maximum.');
+  const data={Nom:nom,Entite,Date_Creation,Date_Service,Perimetre,Contact_Email,Contact_Telephone};
+  if(previous&&!cellActive(previous))throw Error('Réactivez la cellule avant de la modifier.');
+  if(!confirm((previous?'Modifier':'Créer')+' la cellule « '+code+' — '+nom+' » dans SIGMA ?'))return;
+  ui.busy=true;await grist.docApi.applyUserActions([previous?['UpdateRecord',METIER_TABLES.cellules,editId,data]:['AddRecord',METIER_TABLES.cellules,null,{Code:code,...data,Archivee:false,Active:true}]]);
+  resetCentralCelluleEditor();await reload();set(message,previous?'Cellule mise à jour.':'Cellule créée. Elle est disponible pour les habilitations RC.');
+ }catch(e){set(message,'Enregistrement de cellule refusé : '+(e?.message||e));}
+ finally{finishCentralWrite();}
+}
+async function setCelluleArchive(c,archive){if(ui.busy)return;const message=$('central-cellules-message');
+ try{
+  if(!ui.centralAllowed||ui.busy||!quickEnabled()||!Array.isArray(state.cellules))throw Error('Opération non autorisée.');
+  if(!c||!Number.isSafeInteger(Number(c.id)))throw Error('Cellule invalide.');
+  if(archive){
+   // Empêcher l'archivage d'une cellule utilisée par un dossier/habilitation
+   // visible. Un accès partiel aux données sensibles ne doit pas être interprété
+   // comme une absence de dépendance.
+   if(!Array.isArray(state.dossiers)||!Array.isArray(state.rcHabilitations)||!Array.isArray(state.habilitations))throw Error('Archivage bloqué : vérifier toutes les dépendances avec le compte technique Owner.');
+   const tables=[state.dossiers,state.rcHabilitations,state.habilitations];
+   if(tables.some(rows=>rows.some(r=>Number(r.Cellule)===Number(c.id))))throw Error('Archivage bloqué : cellule utilisée par un dossier ou une habilitation (même inactive).');
+  }
+  if(!confirm((archive?'Archiver':'Réactiver')+' '+String(c.Code||'')+' ? '+(archive?'La cellule disparaîtra des nouveaux choix, mais ses données seront conservées.':'Elle pourra être à nouveau sélectionnée.')))return;
+  ui.busy=true;
+  await grist.docApi.applyUserActions([['UpdateRecord',METIER_TABLES.cellules,Number(c.id),{Archivee:archive}]]);
+  await reload();set(message,archive?'Cellule archivée sans suppression des données.':'Cellule réactivée.');
+ }catch(e){set(message,'Changement de statut refusé : '+(e?.message||e));}
+ finally{finishCentralWrite();}
+}
+async function deleteCentralCellule(c){
+ if(ui.busy)return;const message=$('central-cellules-message');
+ try{
+  if(!ui.techOwner||!ui.centralAllowed||ui.busy||!quickEnabled()||!CELL_DELETE)
+   throw Error('Suppression physique réservée à l’administration technique (Owner).');
+  if(!c||!Number.isSafeInteger(Number(c.id))||Number(c.id)<=0)throw Error('Cellule invalide.');
+  ui.busy=true;renderCentralCellules();
+  let check;
+  try{check=await CELL_DELETE.verify(grist.docApi,c);}
+  catch(e){throw Error('Contrôle préalable impossible : '+(e?.message||e));}
+  // Confirmation exigeant de recopier le code, pas un simple OK.
+  const typed=prompt('Suppression DÉFINITIVE de « '+check.code+' ».\n'+
+   'Contrôles effectués : '+check.checkedTables+' table(s), '+check.checkedColumns+' colonne(s) de dépendance.\n'+
+   'Cette opération est irréversible et exige un examen des références.\nRecopier exactement le code pour confirmer :','');
+  if(typed===null){set(message,'Suppression annulée.');return;}
+  if(typed.trim()!==check.code)throw Error('Code de confirmation incorrect. Aucune suppression.');
+  // Re-vérification juste avant l’action, réduction (non suppression) de la fenêtre de concurrence.
+  await CELL_DELETE.verify(grist.docApi,c);
+  await grist.docApi.applyUserActions([['RemoveRecord',METIER_TABLES.cellules,Number(c.id)]]);
+  resetCentralCelluleEditor();await reload();
+  set(message,'Cellule '+check.code+' supprimée définitivement dans SIGMA.');
+ }catch(e){set(message,'Suppression refusée : '+(e?.message||e));}
+ finally{finishCentralWrite();}
+}
+function identityRetryButton(kind,row){const b=node('button','btn btn-light','Finaliser l’inscription');b.type='button';b.disabled=ui.busy||!quickEnabled();b.addEventListener('click',async()=>{if(ui.busy||!quickEnabled())return;const msg=$(kind==='RC'?'central-rc-message':'rc-hab-message');ui.busy=true;b.disabled=true;try{await window.SigmaIdentites.ensureForGrant(grist.docApi,kind,Number(row.id),row.Email,{owner:ui.techOwner});await reload();set(msg,'Identité confirmée.');}catch(e){set(msg,String(e.message||e));}finally{if(kind==='RC')finishCentralWrite();else finishMetierWrite();b.disabled=false;}});return b;}
+function renderCentralHabilitations(){if(!ui.centralAllowed)return;
+ const panel=$('central-habilitations-panel'),msg=$('central-rc-message'),sel=$('central-rc-cellule'),list=$('central-rc-list');
+ const old=sel.value;sel.replaceChildren(new Option('— Choisir une cellule —',''));
+ for(const c of (state.cellules||[]).filter(cellActive))sel.add(new Option(cellLabel(c)+' · '+entityLabel(entityById(c.Entite)),String(c.id)));
+ if([...sel.options].some(o=>o.value===old))sel.value=old;
+ panel.hidden=!Array.isArray(state.rcHabilitations)||!Array.isArray(state.cellules);
+ $('central-rc-save').disabled=ui.busy||!quickEnabled()||!Array.isArray(state.rcHabilitations)||!Array.isArray(state.cellules);
+ list.replaceChildren();
+ if(!Array.isArray(state.rcHabilitations)){empty(list,'Référentiel RC absent ou non accessible.');return;}
+ for(const r of state.rcHabilitations){
+  const c=(state.cellules||[]).find(c=>Number(c.id)===Number(r.Cellule));
+  const el=node('div','record'),info=node('span','record-main');
+  info.append(node('strong',null,String(r.Email||'')),node('small',null,cellLabel(c)+' · '+entityLabel(entityById(c?.Entite))+' · '+(activeHabilitation(r)?'Active':'Inactive')));el.append(info);
+  if(r.Actif===true&&r.Identite_Cible_Valide_ACL===false)el.append(identityRetryButton('RC',r));
+  if(activeHabilitation(r)){const btn=node('button','btn btn-light','Révoquer RC');btn.type='button';btn.disabled=ui.busy||!quickEnabled();btn.addEventListener('click',()=>revokeCentralHabilitation(r));el.append(btn);}
+  list.append(el);
+ }
+ if(!state.rcHabilitations.length)empty(list,'Aucun RC encore habilité.');
+ set(msg,'Administration centrale : les administrateurs métier habilités peuvent créer et révoquer les RC selon les ACL Grist.');
+}
+async function saveCentralHabilitation(event){event.preventDefault();if(ui.busy)return;const msg=$('central-rc-message');
+ try{
+  if(!ui.centralAllowed||!quickEnabled()||ui.busy||!Array.isArray(state.rcHabilitations))throw Error('Administration centrale non autorisée ou référentiel RC indisponible.');
+  const cell=Number($('central-rc-cellule').value),c=(state.cellules||[]).find(x=>Number(x.id)===cell&&cellActive(x)),email=$('central-rc-email').value.trim().toLowerCase();
+  const motif=$('central-rc-motif').value.trim();
+  if(!c||!validEmail(email)||motif.length<8||motif.length>500)throw Error('Cellule, adresse RC ou motif incorrect.');
+  const debut=isoToEpoch($('central-rc-debut').value),fin=isoToEpoch($('central-rc-fin').value);
+  if(debut&&fin&&debut>fin)throw Error('Dates incompatibles.');
+  if(state.rcHabilitations.some(h=>Number(h.Cellule)===cell&&h.Role==='RC'&&String(h.Email||'').trim().toLowerCase()===email&&h.Actif===true&&(!h.Date_Fin||!debut||Number(h.Date_Fin)>=debut)&&(!fin||!h.Date_Debut||fin>=Number(h.Date_Debut))))throw Error('Ce responsable possède déjà une habilitation active sur une période qui se chevauche dans cette cellule.');
+  if(!confirm('Habiliter '+email+' comme RC de '+cellLabel(c)+' ?'))return;
+  ui.busy=true;
+  const result=await grist.docApi.applyUserActions([['AddRecord',METIER_TABLES.rcHabilitations,null,{Email:email,Cellule:cell,Role:'RC',Actif:true,Date_Debut:debut,Date_Fin:fin,Motif:motif}]]);
+  $('central-rc-form').reset();
+  try{await window.SigmaIdentites.ensureForGrant(grist.docApi,'RC',result?.retValues?.[0],email,{owner:ui.techOwner});}catch(e){await reload();set(msg,'Habilitation RC enregistrée ; identité non confirmée. Utilisez « Finaliser l’inscription » sur la ligne. '+String(e.message||e));return;}
+  await reload();set(msg,'Habilitation RC créée et identité confirmée. Accès Grist requis.');
+ }catch(e){set(msg,'Habilitation centrale refusée : '+(e?.message||e));}finally{finishCentralWrite();}
+}
+async function revokeCentralHabilitation(h){if(ui.busy)return;const msg=$('central-rc-message');
+ try{
+  if(!ui.centralAllowed||ui.busy||!quickEnabled()||!activeHabilitation(h))throw Error('Révocation indisponible.');
+  const motif=prompt('Motif de retrait du rôle RC (8 à 500 caractères) :','Fin de responsabilité sur la cellule');
+  if(motif===null)return;
+  if(motif.trim().length<8||motif.trim().length>500)throw Error('Motif de 8 à 500 caractères obligatoire.');
+  if(!confirm('Révoquer '+h.Email+' ? Le RC ne pourra plus administrer les EC de cette cellule.'))return;
+  ui.busy=true;
+  // Les ACL Grist contrôlent U pour les administrateurs centraux habilités.
+  // Le motif n'est pas un audit serveur infalsifiable.
+  await grist.docApi.applyUserActions([['UpdateRecord',METIER_TABLES.rcHabilitations,Number(h.id),{Actif:false,Motif:motif.trim()}]]);
+  await reload();set(msg,'Responsable révoqué. Recontrôler immédiatement les ACL et habilitations EC.');
+ }catch(e){set(msg,'Révocation RC refusée : '+(e?.message||e));}finally{finishCentralWrite();}
+}
+// V2.7.0 — Le responsable technique peut déléguer la gestion centrale
+// sans céder ses droits Owner Grist. La table des administrateurs est Owner-write.
+// Gestion technique Owner : correction de motif, réactivation, changement d'adresse
+// (avec confirmation forte). Suppression physique volontairement non proposée :
+// une habilitation inactive peut être utile à l'audit des décisions passées.
+function renderCentralAdmins(){
+ const panel=$('central-admins-panel'),list=$('central-admins-list'),message=$('central-admins-message');
+ panel.hidden=!ui.techOwner;
+ if(!ui.techOwner)return;
+ list.replaceChildren();
+ const available=Array.isArray(state.adminsCentraux);
+ $('central-admin-save').disabled=ui.busy||!quickEnabled()||!available;
+ if(!available){empty(list,'Habilitations centrales inaccessibles. Vérifier la table et ses ACL.');return;}
+ for(const a of state.adminsCentraux){
+  const enabled=a.Actif===true&&a.Role==='AN';
+  const el=node('div','record'),info=node('span','record-main');
+  info.append(node('strong',null,String(a.Email||'')),node('small',null,enabled?'Administration centrale active':'Habilitation inactive'));
+  el.append(info);
+  const edit=node('button','btn btn-light','Modifier');edit.type='button';edit.disabled=ui.busy||!quickEnabled();edit.addEventListener('click',()=>editCentralAdmin(a));el.append(edit);
+  const statusBtn=node('button','btn btn-light',enabled?'Désactiver':'Réactiver');statusBtn.type='button';statusBtn.disabled=ui.busy||!quickEnabled();statusBtn.addEventListener('click',()=>setCentralAdminStatus(a,!enabled));el.append(statusBtn);
+  list.append(el);
+ }
+ if(!state.adminsCentraux.length)empty(list,'Aucun administrateur central métier habilité.');
+ if(!message.textContent.trim())set(message,'Owner technique : modifier, désactiver et réactiver les administrateurs. L’historique est préservé (aucune suppression physique).');
+}
+function resetCentralAdminEditor(){
+ $('central-admin-form').reset();$('central-admin-edit-id').value='';
+ set($('central-admin-save'),'Habiliter l’administrateur central');
+ $('central-admin-cancel').hidden=true;
+}
+function editCentralAdmin(a){
+ if(!ui.techOwner||ui.busy)return;
+ $('central-admin-edit-id').value=String(a.id);
+ $('central-admin-email').value=String(a.Email||'');
+ $('central-admin-motif').value=String(a.Motif||'');
+ set($('central-admin-save'),'Enregistrer les modifications');
+ $('central-admin-cancel').hidden=false;
+ $('central-admin-motif').focus();
+}
+async function saveCentralAdmin(event){event.preventDefault();if(ui.busy)return;const msg=$('central-admins-message');
+ try{
+  if(!ui.techOwner||ui.busy||!quickEnabled()||!Array.isArray(state.adminsCentraux))throw Error('Administration technique non autorisée.');
+  const editId=Number($('central-admin-edit-id').value||0),email=$('central-admin-email').value.trim().toLowerCase(),motif=$('central-admin-motif').value.trim();
+  if(!validEmail(email))throw Error('Adresse professionnelle invalide.');
+  if(motif.length<8||motif.length>500)throw Error('Motif obligatoire de 8 à 500 caractères.');
+  const before=editId?state.adminsCentraux.find(x=>Number(x.id)===editId):null;
+  if(editId&&!before)throw Error('Habilitation à modifier introuvable.');
+  if(state.adminsCentraux.some(x=>Number(x.id)!==editId&&String(x.Email||'').trim().toLowerCase()===email))throw Error('Adresse déjà présente dans une autre habilitation.');
+  if(before){
+   const oldEmail=String(before.Email||'').trim().toLowerCase();
+   if(oldEmail===email&&String(before.Motif||'')===motif){set(msg,'Aucune modification.');return;}
+   if(!confirm('Modifier l’habilitation de '+oldEmail+' ?'+(oldEmail!==email?' ATTENTION : le changement d’adresse transfère immédiatement le rôle métier à '+email+'.':'')))return;
+   ui.busy=true;
+   await window.SigmaIdentites.ensureOwner(grist.docApi,email);
+   await grist.docApi.applyUserActions([['UpdateRecord',CENTRAL_ADMINS_TABLE,editId,{Email:email,Motif:motif}]]);
+  }else{
+   if(!confirm('Accorder le profil administrateur central métier à '+email+' ?'))return;
+   ui.busy=true;
+   await window.SigmaIdentites.ensureOwner(grist.docApi,email);
+   await grist.docApi.applyUserActions([['AddRecord',CENTRAL_ADMINS_TABLE,null,{Email:email,Role:'AN',Actif:true,Motif:motif}]]);
+  }
+  resetCentralAdminEditor();await reload();set(msg,before?'Habilitation centrale modifiée. Recontrôler les accès des comptes concernés.':'Administrateur central habilité. Accès Grist Editor requis.');
+ }catch(e){set(msg,'Enregistrement du profil central refusé : '+(e?.message||e));}
+ finally{finishCentralWrite();}
+}
+async function setCentralAdminStatus(row,activate){if(ui.busy)return;const msg=$('central-admins-message');
+ try{
+  if(!ui.techOwner||ui.busy||!quickEnabled()||!row||row.Role!=='AN')throw Error('Gestion centrale non autorisée.');
+  if(!confirm((activate?'Réactiver':'Désactiver')+' le rôle central de '+row.Email+' ? Les droits seront modifiés immédiatement.'))return;
+  ui.busy=true;
+  if(activate)await window.SigmaIdentites.ensureOwner(grist.docApi,String(row.Email));
+  await grist.docApi.applyUserActions([['UpdateRecord',CENTRAL_ADMINS_TABLE,Number(row.id),{Actif:activate}]]);
+  await reload();set(msg,activate?'Habilitation réactivée : vérifier les droits avec le compte concerné.':'Habilitation désactivée : vérifier immédiatement la perte de droits.');
+ }catch(e){set(msg,'Changement de statut refusé : '+(e?.message||e));}
+ finally{finishCentralWrite();}
+}
+function renderRCHabilitations(){
+ const box=$('rc-habilitations-panel'),sel=$('rc-hab-cellule'),list=$('rc-habilitations-list'),msg=$('rc-hab-message');
+ const cells=managedRcCells();box.hidden=!cells.length;
+ const prev=sel.value;sel.replaceChildren(new Option('— Choisir une cellule gérée —',''));
+ for(const c of cells)sel.add(new Option(cellLabel(c),String(c.id)));
+ if([...sel.options].some(o=>o.value===prev))sel.value=prev;
+ if(cells.length===1)sel.value=String(cells[0].id);
+ const enabled=quickEnabled()&&!ui.busy&&cells.length>0&&Array.isArray(state.habilitations)&&Array.isArray(state.habJournal);
+ $('rc-hab-save').disabled=!enabled;list.replaceChildren();
+ if(!Array.isArray(state.habilitations)){empty(list,'Habilitations EC indisponibles : vérifier leur lecture RC en ACL.');return;}
+ const ids=new Set(cells.map(c=>Number(c.id)));
+ const rows=state.habilitations.filter(h=>ids.has(Number(h.Cellule))&&h.Role==='EC');
+ for(const h of rows){
+  const el=node('div','record');const info=node('span','record-main');info.append(node('strong',null,String(h.Email||'')),node('small',null,cellLabel(state.cellules.find(c=>Number(c.id)===Number(h.Cellule)))+' · '+(activeHabilitation(h)?'Active':'Inactive')));el.append(info);
+  if(h.Actif===true&&h.Identite_Cible_Valide_ACL===false)el.append(identityRetryButton('EC',h));
+  if(activeHabilitation(h)){const btn=node('button','btn btn-light','Révoquer');btn.type='button';btn.disabled=!enabled;btn.addEventListener('click',()=>revokeRCHabilitation(h));el.append(btn);}
+  list.append(el);
+ }
+ if(!rows.length)empty(list,'Aucun EC habilité visible dans les cellules gérées.');
+ if(!cells.length)set(msg,'Aucune cellule déléguée à votre identité RC : vérifier les habilitations et les ACL.');
+}
+// V2.8.0.4.2 : une nouvelle période crée toujours une nouvelle ligne.
+function ecPeriodConflict(rows,cell,email,debut,fin){
+ return rows.some(h=>Number(h.Cellule)===cell&&String(h.Email||'').trim().toLowerCase()===email&&h.Role==='EC'&&h.Actif===true&&
+  (!h.Date_Fin||Number(h.Date_Fin)>=debut)&&(!fin||!h.Date_Debut||Number(h.Date_Debut)<=fin));
+}
+async function saveRCHabilitation(ev){ev.preventDefault();if(ui.busy)return;const msg=$('rc-hab-message');
+ try{
+  if(ui.busy||!quickEnabled()||!Array.isArray(state.habilitations)||!Array.isArray(state.habJournal))throw Error('Référentiel, journal ou écriture indisponible.');
+  const cell=Number($('rc-hab-cellule').value),c=managedRcCells().find(x=>Number(x.id)===cell);
+  if(!c)throw Error('Cellule non déléguée au RC.');
+  const email=$('rc-hab-email').value.trim().toLowerCase(),motif=$('rc-hab-motif').value.trim();
+  if(!validEmail(email))throw Error('Adresse EC incorrecte.');
+  if(motif.length<8||motif.length>500)throw Error('Motif obligatoire entre 8 et 500 caractères.');
+  const today=isoToEpoch(localDate(new Date()));
+  const debut=isoToEpoch($('rc-hab-debut').value)||today,fin=isoToEpoch($('rc-hab-fin').value);
+  if(debut<today)throw Error('La nouvelle habilitation ne peut pas commencer avant aujourd’hui.');
+  if(fin&&debut>fin)throw Error('Date de fin antérieure au début.');
+  if(ecPeriodConflict(state.habilitations,cell,email,debut,fin))throw Error('Une habilitation EC active couvre déjà tout ou partie de cette période.');
+  if(!confirm('Habiliter '+email+' sur '+cellLabel(c)+' ?'))return;
+  ui.busy=true;
+  // Relecture avant écriture ; le contrôle ACL Grist reste obligatoire.
+  const fresh=C.rows(await grist.docApi.fetchTable(METIER_TABLES.habilitations));
+  if(ecPeriodConflict(fresh,cell,email,debut,fin))throw Error('Une habilitation EC active couvre déjà tout ou partie de cette période. Actualisez les données.');
+  // Ajout atomique habilitation + événement : référence temporaire Grist.
+  const result=await grist.docApi.applyUserActions([
+   ['AddRecord',METIER_TABLES.habilitations,-1,{Email:email,Cellule:cell,Role:'EC',Actif:true,Date_Debut:debut,Date_Fin:fin,Motif:motif}],
+   ['AddRecord',METIER_TABLES.habJournal,null,{Habilitation:-1,Action:'Creation',Motif:motif,Nouvel_Actif:true}]
+  ]);
+  $('rc-habilitation-form').reset();
+  try{await window.SigmaIdentites.ensureForGrant(grist.docApi,'EC',result?.retValues?.[0],email);}catch(e){await reload();set(msg,'Habilitation EC enregistrée et journalisée ; identité non confirmée. Utilisez « Finaliser l’inscription » sur la ligne. '+String(e.message||e));return;}
+  await reload();set(msg,'Nouvelle habilitation créée et journalisée, identité confirmée. Accès Grist requis.');
+ }catch(e){set(msg,'Habilitation refusée : '+(e?.message||e));}
+ finally{finishMetierWrite();renderRCHabilitations();}
+}
+async function revokeRCHabilitation(h){if(ui.busy)return;const msg=$('rc-hab-message');
+ try{
+  if(ui.busy||!quickEnabled()||!activeHabilitation(h)||!managedRcCells().some(c=>Number(c.id)===Number(h.Cellule)))throw Error('Révocation non autorisée.');
+  const motif=prompt('Motif de révocation (8 à 500 caractères) :','Fin de mission d’écoute');
+  if(motif===null)return;
+  if(motif.trim().length<8||motif.trim().length>500)throw Error('Motif requis entre 8 et 500 caractères.');
+  if(!confirm('Révoquer '+h.Email+' ? Cette action doit couper ses droits sur la cellule.'))return;
+  ui.busy=true;
+  // Le journal widget ne remplace pas une preuve serveur obligatoire d’audit pour PROD.
+  await grist.docApi.applyUserActions([
+   ['UpdateRecord',METIER_TABLES.habilitations,Number(h.id),{Actif:false}],
+   ['AddRecord',METIER_TABLES.habJournal,null,{Habilitation:Number(h.id),Action:'Revocation',Motif:motif.trim(),Ancien_Actif:true,Nouvel_Actif:false}]
+  ]);
+  await reload();set(msg,'Révocation enregistrée. Vérifier immédiatement la disparition des droits EC par API.');
+ }catch(e){set(msg,'Révocation refusée : '+(e?.message||e));}finally{finishMetierWrite();renderRCHabilitations();}
+}
+function renderRCAffectations(){
+ const form=$('rc-affectation-form'),sel=$('rc-cible'),msg=$('rc-affectation-message'),history=$('rc-demandes');
+ const selected=sel.value;sel.replaceChildren(new Option('— Choisir une affectation autorisée —',''));
+ history.replaceChildren();
+ if(state.rc===null||!state.rc.length){form.hidden=true;set(msg,'Espace réservé aux RC disposant d’une synthèse autorisée.');return;}
+ form.hidden=false;
+ if(state.rcCibles===null||state.rcDemandes===null){set(msg,'Tables de demandes indisponibles : import et ACL requis. Aucun droit n’est contourné.');$('rc-affectation-save').disabled=true;empty(history,'Historique indisponible.');return;}
+ const knownCells=new Set(state.rc.map(x=>String(x.Cellule_Code||'').trim()));
+ const candidates=state.rcCibles.filter(x=>x.Eligible===true&&knownCells.has(String(x.Cellule_Code||'').trim())&&Number.isSafeInteger(Number(x.Dossier_ID))&&Number(x.Dossier_ID)>0);
+ for(const x of candidates){sel.add(new Option('Cellule '+x.Cellule_Code+' · '+dossierLabel(x.Dossier_ID)+' → '+val(x.EC_Email_Cible),String(x.id)));}
+ if(candidates.some(x=>String(x.id)===selected))sel.value=selected;
+ const can=!!window.SIGMA_ESPACE_CONFIG?.TEST_WRITES_ENABLED&&!ui.busy&&candidates.length>0;
+ $('rc-affectation-save').disabled=!can;sel.disabled=!can;$('rc-motif').disabled=!can;
+ if(!candidates.length)set(msg,'Aucune combinaison autorisée. Owner doit préparer la table des cibles, après contrôle des habilitations.');else if(msg.classList.contains('error')){}else set(msg,'Choisir une proposition. Owner devra ensuite appliquer ou refuser la demande dans le module de gestion existant.');
+ for(const r of [...state.rcDemandes].sort((a,b)=>Number(b.id)-Number(a.id))){
+   const cible=state.rcCibles.find(x=>Number(x.id)===Number(r.Cible));
+   const desc=cible?'Cellule '+cible.Cellule_Code+' · '+dossierLabel(cible.Dossier_ID)+' → '+val(cible.EC_Email_Cible):'Cible non accessible (référence #'+val(r.Cible)+')';
+   const wrapper=node('div','record');const left=node('span','record-main');left.append(node('strong',null,'Demande #'+r.id+' · '+desc),node('small',null,'Motif : '+val(r.Motif)+' · Créée par '+val(r.Createur_Email,'non tracé')));const badge=node('span','request-badge '+(r.Statut==='Appliquée'?'done':r.Statut==='Refusée'?'refused':''),val(r.Statut,'En attente'));
+   wrapper.append(left,badge);history.append(wrapper);
+ }
+ if(!state.rcDemandes.length)empty(history,'Aucune demande enregistrée.');
+}
+async function submitRCAffectation(event){event.preventDefault();if(ui.busy)return;
+ const msg=$('rc-affectation-message');msg.classList.remove('error');
+ try{
+  if(!Array.isArray(state.rc)||!state.rc.length||!Array.isArray(state.rcCibles)||!Array.isArray(state.rcDemandes))throw Error('Données RC indisponibles.');
+  if(!window.SIGMA_ESPACE_CONFIG?.TEST_WRITES_ENABLED)throw Error('Écritures de test désactivées.');
+  const id=Number($('rc-cible').value),cible=state.rcCibles.find(x=>Number(x.id)===id);
+  if(!Number.isSafeInteger(id)||id<=0||!cible||cible.Eligible!==true||!state.rc.some(x=>String(x.Cellule_Code||'')===String(cible.Cellule_Code||'')))throw Error('Proposition non autorisée ou expirée.');
+  const motif=$('rc-motif').value.trim();if(motif.length<8||motif.length>500)throw Error('Motif obligatoire entre 8 et 500 caractères.');
+  if(state.rcDemandes.some(r=>Number(r.Cible)===id&&r.Statut==='En attente'))throw Error('Une demande en attente existe déjà pour cette proposition.');
+  const fresh=C.rows(await grist.docApi.fetchTable(RC_TABLES.cibles));if(!fresh.some(x=>Number(x.id)===id&&x.Eligible===true))throw Error('Proposition désactivée entretemps. Actualiser.');
+  if(!confirm('Envoyer cette demande d’affectation ? Le dossier ne sera pas modifié automatiquement.'))return;
+  ui.busy=true;$('rc-affectation-save').disabled=true;
+  await grist.docApi.applyUserActions([['AddRecord',RC_TABLES.demandes,null,{Cible:id,Motif:motif,Action:'Demande',Statut:'En attente'}]]);
+  $('rc-affectation-form').reset();await reload();set(msg,'Demande enregistrée. L’affectation du dossier reste à appliquer par Owner après vérification.');
+ }catch(e){msg.classList.add('error');set(msg,'Demande refusée : '+(e?.message||e));}finally{const message=msg.textContent,wasError=msg.classList.contains('error');finishMetierWrite();renderRCAffectations();set(msg,message);msg.classList.toggle('error',wasError);}
+}
+// V2.6.5 : les ACL Grist restent la seule frontière de sécurité.
+function localDate(d){const parts=[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')];return parts.join('-');}
+function validEmail(e){return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(e||''));}
+function cellLabel(c){return String(c?.Nom||c?.Code||('Cellule #'+c?.id));}
+function isoToEpoch(s){if(!s)return null;if(!/^\d{4}-\d{2}-\d{2}$/.test(s))throw Error('Date invalide.');const date=new Date(s+'T00:00:00Z');if(!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==s)throw Error('Date invalide.');return Math.floor(date.getTime()/1000);}
+function authorizedEcCells(){
+ if(ui.techOwner)return [];
+ if(!Array.isArray(state.cellules))return null;
+ return state.cellules.filter(c=>c.Archivee===false&&c.Creation_Dossier_UI_ACL===true);
+}
+function initFirstContactChoices(){
+ const facts=$('new-faits'),discrim=$('new-discriminations');
+ if(facts.children.length)return;
+ for(const [parent,values,name] of [[facts,MOTIFS,'motif'],[discrim,CRITERES,'critere']]){
+  for(const value of values){const label=node('label','check-option');const input=document.createElement('input');input.type='checkbox';input.name=name;input.value=value;label.append(input,node('span',null,value));parent.append(label);}
+ }
+ facts.addEventListener('change',()=>{$('new-discrimination-box').hidden=!([...facts.querySelectorAll('input:checked')].some(x=>x.value==='Discrimination'));});
+}
+function renderNewDossier(){
+ initFirstContactChoices();
+ const sel=$('new-cellule'),old=sel.value;sel.replaceChildren(new Option('— Aucune cellule habilitée —',''));
+ const eligible=authorizedEcCells();
+ for(const c of eligible||[])sel.add(new Option(cellLabel(c),String(c.id)));
+ if([...sel.options].some(o=>o.value===old))sel.value=old;
+ if(eligible?.length===1)sel.value=String(eligible[0].id);
+ $('new-cellule-wrap').hidden=false;
+ set($('new-cellule-info'),eligible?.length===1?'Cellule attribuée automatiquement.':eligible?.length>1?'Plusieurs habilitations actives : sélectionne la cellule concernée.':'Aucune cellule habilitée disponible.');
+ const enabled=quickEnabled()&&Array.isArray(eligible)&&eligible.length>0&&Array.isArray(state.dossiers)&&Array.isArray(state.faits)&&Array.isArray(state.discriminations)&&!ui.busy;
+ for(const id of ['new-date','new-heure','new-canal','new-cellule','new-auteur','new-objet','new-save'])$(id).disabled=!enabled;
+ sel.disabled=!enabled||eligible?.length===1;$('new-person-add').disabled=!enabled;for(const f of $('new-person-list').querySelectorAll('.person-fields'))f.disabled=!enabled;
+ if(!enabled)set($('new-message'),'Création indisponible : vérifier vos habilitations personnelles RC/EC et les ACL.');
+}
+function selectedValues(container){return [...$(container).querySelectorAll('input:checked')].map(x=>x.value);}
+function firstContactActions({cell,stamp,heure,canal,auteur,objet,motifs,criteres,commentaire}){
+ if(!Number.isSafeInteger(cell)||cell<1)throw Error('Cellule non autorisée.');
+ if(!['Courriel','Téléphone','Présentiel','Courrier','Formulaire','Autre'].includes(canal))throw Error('Canal invalide.');
+ if(!['Victime','Témoin','Autre'].includes(auteur))throw Error('Auteur du contact obligatoire.');
+ if(!['Signalement','Demande d’écoute','Demande d’information','Demande d’orientation','Autre'].includes(objet))throw Error('Objet initial obligatoire.');
+ if(!motifs.length||motifs.some(x=>!MOTIFS.includes(x)))throw Error('Sélectionner au moins un motif valide.');
+ if(motifs.includes('Non précisé')&&motifs.length>1)throw Error('« Non précisé » doit être choisi seul.');
+ if(motifs.includes('Hors champ')&&motifs.length>1)throw Error('« Hors champ » doit être choisi seul.');
+ if(motifs.includes('Discrimination')&&(!criteres.length||criteres.some(x=>!CRITERES.includes(x))))throw Error('Préciser au moins un critère de discrimination.');
+ if(!motifs.includes('Discrimination')&&criteres.length)throw Error('Critères de discrimination sans motif correspondant.');
+ if(commentaire.length>500)throw Error('Description non nominative limitée à 500 caractères.');
+ if(!Number.isSafeInteger(stamp)||stamp<=0)throw Error('Date invalide.');
+ if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(heure))throw Error('Heure de saisine obligatoire.');
+ const actions=[['AddRecord','SIGMA_V2_DOSSIERS_TEST',-1,{Cellule:cell,Date_Saisine:stamp,Heure_Saisine:heure,Canal:canal,Statut:'Nouveau',Anonyme:true,Auteur_Contact:auteur,Objet_Initial:objet}]];
+ const factIds=new Map();
+ motifs.forEach((motif,index)=>{
+  const factId=-(index+2);factIds.set(motif,factId);
+  actions.push(['AddRecord',SIGMA_FAITS_TABLE,factId,{Dossier:-1,Categorie:motif,Commentaire_Non_Nominatif:commentaire,Numero_Dossier:index+1}]);
+ });
+ for(const critere of criteres)actions.push(['AddRecord',SIGMA_DISCRIMINATION_TABLE,null,{Fait:factIds.get('Discrimination'),Critere:critere}]);
+ return actions;
+}
+async function saveNewDossier(ev){ev.preventDefault();const msg=$('new-message');if(ui.busy)return;let submitted=false,committed=false;
+ try{
+  if(!quickEnabled()||ui.busy||!Array.isArray(state.dossiers)||!Array.isArray(state.faits)||!Array.isArray(state.discriminations))throw Error('Tables ou droits indisponibles.');
+  const cell=Number($('new-cellule').value),eligible=authorizedEcCells();
+  if(!Array.isArray(eligible)||!eligible.some(c=>Number(c.id)===cell))throw Error('Cette cellule ne figure pas dans vos habilitations personnelles RC/EC.');
+  for(const id of ['new-date','new-heure','new-canal','new-auteur','new-objet'])if(!$(id).reportValidity())return;
+  const actions=firstContactActions({cell,stamp:isoToEpoch($('new-date').value),heure:$('new-heure').value,canal:$('new-canal').value,auteur:$('new-auteur').value,objet:$('new-objet').value,motifs:selectedValues('new-faits'),criteres:selectedValues('new-discriminations'),commentaire:$('new-faits-commentaire').value.trim()});
+  const people=collectNewPersons();
+  if(!confirm('Créer un dossier fictif et ses '+(actions.filter(a=>a[1]===SIGMA_FAITS_TABLE).length)+' motif(s) et '+people.length+' personne(s) ? L’identité du référent RC ou EC sera attribuée par Grist.'))return;
+  ui.busy=true;$('new-save').disabled=true;$('new-person-add').disabled=true;for(const f of $('new-person-list').querySelectorAll('.person-fields'))f.disabled=true;
+  // Transaction unique Grist avec IDs temporaires négatifs : aucune création partielle si l'une des ACL refuse.
+  // Ne transmettre ni EC_Email ni auteur technique : déclenchement côté Grist sous l'identité réelle.
+  if(!historyReady())throw Error('Journal indisponible : création non enregistrée.');
+  const initial=Object.fromEntries(initialFields.map(k=>[k,actions[0][3][k]??null]));initial.Faits=actions.filter(a=>a[1]===SIGMA_FAITS_TABLE).map(a=>a[3].Categorie);initial.Criteres=actions.filter(a=>a[1]===SIGMA_DISCRIMINATION_TABLE).map(a=>a[3].Critere);
+  const batch=[...actions,historyAction(-1,'Création du signalement',{},initial),...newPersonActions(people,actions)];
+  submitted=true;await grist.docApi.applyUserActions(batch);committed=true;
+  $('new-dossier-form').reset();$('new-person-list').replaceChildren();$('new-person-block').open=false;initFirstContactChoices();$('new-discrimination-box').hidden=true;
+  await reload();set(msg,'Dossier, faits et personnes enregistrés ensemble.');
+ }catch(e){set(msg,committed?'Signalement enregistré. Actualisez pour afficher les nouvelles données.':submitted?('Création non confirmée. Vérifiez les données brutes avant toute nouvelle tentative. Diagnostic Grist : '+String(e?.message||e||'Erreur inconnue').replace(/[\r\n]+/g,' ').slice(0,800)):('Création refusée : '+(e?.message||e)));}
+ finally{finishMetierWrite();const outcome=msg.textContent;renderNewDossier();set(msg,outcome);}
+}
+// V2.8.0.4 TEST — préparation uniquement : aucune ACL de lecture du dossier n'est ouverte.
+function shareEmails(v){return Array.isArray(v)?v.filter(x=>typeof x==='string'&&validEmail(x)):[];}
+function shareIdentity(){
+ if(ui.techOwner)return '';
+ if(state.identity!==undefined){try{return window.SigmaRapportGrist.actorFrom(state.identity||[]);}catch{return '';}}
+ if(ui.centralAllowed){
+  const emails=[...new Set((state.adminsCentraux||[]).filter(h=>h.Role==='AN'&&h.Actif===true).map(h=>h.Email).filter(validEmail))];
+  return emails.length===1?emails[0]:'';
+ }
+ if(!Array.isArray(state.rcHabilitations)||!Array.isArray(state.habilitations))return '';
+ const rc=state.rcHabilitations.filter(h=>h.Role==='RC');
+ const emails=[...new Set((rc.length?rc:state.habilitations.filter(h=>h.Role==='EC')).map(h=>h.Email).filter(validEmail))];
+ return emails.length===1?emails[0]:'';
+}
+// R12.21 : le partage explicite avec un RC est distinct de son accès automatique.
+// Le marqueur d'activation provient de Grist ; en son absence, refus par défaut.
+function shareCell(d){return (state.cellules||[]).find(x=>Number(x.id)===Number(d?.Cellule));}
+function shareRecipientIsRC(d,email){return shareEmails(shareCell(d)?.RC_Emails_ACL).includes(email);}
+function shareCandidates(d){
+ if(!manageDossier(d)||!d||ui.techOwner||!shareIdentity()||shareIdentity()!==d.EC_Email||d.EC_Habilite_ACL!==true||!authorizedEcCells()?.some(c=>Number(c.id)===Number(d.Cellule)))return null;
+ const c=shareCell(d);
+ if(!c||!cellActive(c))return null;
+ const rc=shareEmails(c.RC_Emails_ACL),ec=shareEmails(c.EC_Emails_ACL);
+ return [...new Set([...ec,...rc])].filter(e=>e!==d.EC_Email&&(!rc.includes(e)||d.Partage_RC_Anticipe_Active_ACL===true)).sort();
+}
+function shareRows(d){return (state.dossierPartages||[]).filter(r=>Number(r.Dossier)===Number(d.id));}
+function explicitRCShare(r){const m=typeof r?.Motif_Partage_RC==='string'?r.Motif_Partage_RC.trim():'';return r?.Confirmation_Partage_RC===true&&m.length>=8&&m.length<=500;}
+function shareStatus(d,r){
+ if(r.Actif!==true)return 'Révoqué';
+ if(r.Affectation_Courante_ACL===false)return 'Invalidé par transfert';
+ if(r.Valide_ACL!==true)return 'Invalide';
+ if(shareRecipientIsRC(d,r.Destinataire_Email)){
+  if(d.Partage_RC_Anticipe_Active_ACL===true&&explicitRCShare(r)&&shareEmails(d.Partages_Lecture_Effective_ACL).includes(r.Destinataire_Email))return 'Partage volontaire actif';
+  if(shareEmails(d.RC_Acteurs_ACL).includes(r.Destinataire_Email))return 'Accès automatique RC (indépendant)';
+  return 'Partage ancien ou non confirmé — révoquer puis recréer';
+ }
+ return shareEmails(d.Partages_Lecture_Effective_ACL).includes(r.Destinataire_Email)?'Accessible':'En attente des conditions';
+}
+function syncShareRCFields(d){
+ const sel=$('dossier-share-email'),box=$('dossier-share-rc-confirmation'),motif=$('dossier-share-rc-motif'),consent=$('dossier-share-rc-consent');
+ if(!box||!motif||!consent)return;
+ const needed=!!d&&d.Partage_RC_Anticipe_Active_ACL===true&&shareRecipientIsRC(d,sel.value);
+ box.hidden=!needed;motif.disabled=!needed||ui.busy;consent.disabled=!needed||ui.busy;motif.required=needed;consent.required=needed;
+ if(!needed){motif.value='';consent.checked=false;}
+}
+function sharePayload(d,email,droit,date,motif,confirmed){
+ if(!shareCandidates(d)?.includes(email)||!['Consultation','Collaboration'].includes(droit))throw Error('Destinataire ou droit non autorisé.');
+ const payload={Dossier:Number(d.id),Destinataire_Email:email,Droit:droit,Actif:true,Date_Expiration:date};
+ if(d.Generation_Affectation!==undefined){if(!Number.isSafeInteger(d.Generation_Affectation)||d.Generation_Affectation<0)throw Error('Génération d’affectation indisponible.');payload.Generation_Affectation_Initiale=d.Generation_Affectation;}
+ if(shareRecipientIsRC(d,email)){
+  const reason=String(motif||'').trim();if(d.Partage_RC_Anticipe_Active_ACL!==true||confirmed!==true||reason.length<8||reason.length>500)throw Error('Confirmation et motif de 8 à 500 caractères obligatoires pour partager avec un RC.');
+  payload.Confirmation_Partage_RC=true;payload.Motif_Partage_RC=reason;
+ }
+ return payload;
+}
+function renderDossierPartages(d){
+ const sel=$('dossier-share-email'),list=$('dossier-share-list'),old=sel.value;
+ const candidates=shareCandidates(d),rows=shareRows(d),enabled=quickEnabled()&&!ui.busy&&candidates!==null&&Array.isArray(state.dossierPartages);
+ sel.replaceChildren(new Option('— Choisir un destinataire —',''));list.replaceChildren();
+ for(const email of candidates||[])if(!rows.some(r=>r.Candidat_Valide_ACL===true&&r.Destinataire_Email===email))sel.add(new Option(email+(shareRecipientIsRC(d,email)?' · RC':' · EC'),email));
+ if([...sel.options].some(o=>o.value===old))sel.value=old;
+ sel.onchange=()=>{if($('dossier-share-rc-motif'))$('dossier-share-rc-motif').value='';if($('dossier-share-rc-consent'))$('dossier-share-rc-consent').checked=false;syncShareRCFields(d);};syncShareRCFields(d);
+ $('dossier-share-fields').disabled=!enabled;$('dossier-share-save').disabled=!enabled||sel.options.length<2;
+ if(!enabled){empty(list,'Gestion indisponible : référent habilité et table des partages requis.');return;}
+ if(!rows.length)empty(list,'Aucun partage préparé.');
+ for(const r of C.sorted(rows)){
+  const el=item(r.Destinataire_Email,(r.Droit==='Collaboration'?'Collaboration (selon les ACL)':'Consultation')+' · expiration : '+C.formatDate(r.Date_Expiration)+' · '+creationTrace(r,'Auteur_Email')+' · révocation : '+C.formatDate(r.Date_Revocation)+(explicitRCShare(r)?' · motif du partage RC : '+r.Motif_Partage_RC:''),shareStatus(d,r));
+  if(r.Actif===true&&r.Affectation_Courante_ACL!==false){const btn=node('button','btn btn-light','Révoquer');btn.type='button';btn.addEventListener('click',()=>revokeDossierPartage(d,r));el.append(btn);}list.append(el);
+ }
+}
+async function saveDossierPartage(ev){ev.preventDefault();if(ui.busy)return;
+ const d=(state.dossiers||[]).find(x=>Number(x.id)===Number(ui.selected)),email=$('dossier-share-email').value,droit=$('dossier-share-right').value,msg=$('dossier-share-message');
+ if(!quickEnabled()||!shareCandidates(d)?.includes(email)||!Array.isArray(state.dossierPartages))return;
+ let started=false;
+ try{const date=isoToEpoch($('dossier-share-expiration').value);if(date&&date<isoToEpoch(localDate(new Date())))throw Error('Expiration passée.');
+ const payload=sharePayload(d,email,droit,date,$('dossier-share-rc-motif')?.value,$('dossier-share-rc-consent')?.checked);
+ if(payload.Confirmation_Partage_RC&&!confirm('Confirmer le partage volontaire du dossier avec '+email+' ? Cet accès confidentiel est indépendant de la levée de l’anonymat.'))return;
+ ui.busy=true;started=true;renderDossierPartages(d);
+ const fresh=C.rows(await grist.docApi.fetchTable(DOSSIER_PARTAGES_TABLE));
+ if(fresh.some(r=>Number(r.Dossier)===Number(d.id)&&r.Destinataire_Email===email&&r.Candidat_Valide_ACL===true))throw Error('Partage actif déjà présent. Révoquez l’ancien partage avant d’en créer un nouveau.');
+ const [ds,cs]=await Promise.all([grist.docApi.fetchTable('SIGMA_V2_DOSSIERS_TEST'),grist.docApi.fetchTable('SIGMA_CELLULES')]);
+ const fd=C.rows(ds).find(x=>sameId(x.id,d.id)),fc=C.rows(cs).find(x=>sameId(x.id,d.Cellule));
+ if(!fd||!fc||fd.Generation_Affectation!==d.Generation_Affectation||fd.Preuve_Transfert_Id!==d.Preuve_Transfert_Id||fd.EC_Email!==shareIdentity()||fd.Gestion_UI_ACL!==true||fd.EC_Habilite_ACL!==true||!sameId(fd.Cellule,d.Cellule)||fc.Archivee!==false)throw Error('Référent ou cellule modifié. Actualisez.');
+ const rc=shareEmails(fc.RC_Emails_ACL),ec=shareEmails(fc.EC_Emails_ACL);
+ if(!rc.includes(email)&&!ec.includes(email))throw Error('Destinataire non habilité. Actualisez.');
+ if(rc.includes(email)!==!!payload.Confirmation_Partage_RC||(rc.includes(email)&&fd.Partage_RC_Anticipe_Active_ACL!==true))throw Error('Conditions de partage RC modifiées. Actualisez.');
+ await grist.docApi.applyUserActions([['AddRecord',DOSSIER_PARTAGES_TABLE,null,payload]]);
+ closeEditor('dossier-share-form');await reload();set(msg,'Partage enregistré. Vérifiez son état effectif dans la liste.');
+ }catch(e){set(msg,'Création refusée ou non confirmée : '+(e?.message||e));}finally{if(started){finishMetierWrite();const current=(state.dossiers||[]).find(x=>Number(x.id)===Number(ui.selected));if(current)renderDossierPartages(current);syncEditors();}}
+}
+async function revokeDossierPartage(d,r){if(ui.busy||!quickEnabled()||shareCandidates(d)===null||r.Actif!==true||Number(ui.selected)!==Number(d.id))return;
+ if(!confirm('Révoquer le partage de '+r.Destinataire_Email+' ?'))return;
+ const msg=$('dossier-share-message');try{ui.busy=true;renderDossierPartages(d);
+ await grist.docApi.applyUserActions([['UpdateRecord',DOSSIER_PARTAGES_TABLE,Number(r.id),{Actif:false,Date_Revocation:Math.floor(Date.now()/1000)}]]);
+ await reload();set(msg,'Partage révoqué.');
+ }catch(e){set(msg,'Révocation refusée : '+(e?.message||e));}finally{finishMetierWrite();const current=(state.dossiers||[]).find(x=>Number(x.id)===Number(ui.selected));if(current)renderDossierPartages(current);syncEditors();}
+}
+// R12.22B : aucune application métier par Owner. La preuve Grist fait autorité.
+function eligibleTransferEmails(d,cells=state.cellules){return window.SigmaTransfertAutonome?.candidates(d,cells||[])||[];}
+function transferOpenDossier(d){return Boolean(d&&['Nouveau','En cours'].includes(d.Statut)&&!d.Date_Cloture&&d.Rapport_Signe_Declarant===false&&d.Levee_Anonymat_Confirmee_ACL===false);}
+function transferActorAllowed(d){return Boolean(d&&!ui.techOwner&&manageDossier(d)&&shareIdentity()&&shareIdentity()===d.EC_Email&&d.EC_Habilite_ACL===true);}
+function transferAvailable(d){return Boolean(quickEnabled()&&transferActorAllowed(d)&&window.SigmaTransfertAutonome?.allowed(d,shareIdentity())&&Array.isArray(state.transferProofs)&&eligibleTransferEmails(d).length);}
+function transferRoleLabel(d,email){const c=(state.cellules||[]).find(x=>sameId(x.id,d?.Cellule));return [shareEmails(c?.RC_Emails_ACL).includes(email)?'RC':'',shareEmails(c?.EC_Emails_ACL).includes(email)?'EC':''].filter(Boolean).join(' / ');}
+function renderTransfer(d){
+ if(!d)return;
+ const av=$('suivi-avancement');av.replaceChildren(pill('Avancement',dossierProgress(d)),pill('Statut administratif',d.Statut),pill('Création',traceDate(d.Date_Creation)),pill('Saisine',C.formatDate(d.Date_Saisine)),pill('Clôture',d.Date_Cloture?C.formatDate(d.Date_Cloture):'Non clôturé'),pill('Tous les CR actifs signés',d.Signatures_Valides_ACL===true?'Oui':d.Signatures_Valides_ACL===false?'Non':'Indisponible'),pill('Levée confirmée',d.Levee_Anonymat_Confirmee_ACL===true?'Oui':d.Levee_Anonymat_Confirmee_ACL===false?'Non':'Indisponible'),pill('Rapport final validé',d.Rapport_Final_Valide_ACL===true?'Oui':d.Rapport_Final_Valide_ACL===false?'Non':'Indisponible'));
+ for(const [label,rows] of [['Entretiens',state.entretiens],['Rendez-vous',state.rdv],['Versions de rapports',state.rapports]])av.append(pill(label,Array.isArray(rows)?String(rows.filter(r=>sameId(r.Dossier,d.id)).length):'Indisponible'));
+ const rcInfo=$('rc-access-explanation');if(rcInfo)set(rcInfo,(d.RC_Eligible_ACL===true?'Accès automatique du RC : conditions de signature et de levée satisfaites.':'Accès automatique du RC : signatures et levée de l’anonymat doivent être confirmées.')+(d.Partage_RC_Anticipe_Active_ACL===true?' Le référent peut aussi accorder un partage volontaire, indépendamment de ces conditions.':' Le partage volontaire anticipé avec un RC est désactivé dans ce document.'));
+ const ref=$('suivi-referent');ref.replaceChildren(pill('Référent actuel',d.EC_Email||'Non affecté'));
+ const box=$('transfer-section'),sel=$('transfer-cible');box.hidden=!transferActorAllowed(d);if(box.hidden)return;
+ const prev=sel.value,candidates=eligibleTransferEmails(d);sel.replaceChildren(new Option('— Choisir un EC ou RC habilité —',''));for(const email of candidates)sel.add(new Option(email+' — '+transferRoleLabel(d,email),email));if(candidates.includes(prev))sel.value=prev;
+ const enabled=transferAvailable(d)&&!ui.busy;$('transfer-save').disabled=!enabled;$('open-transfer-form').disabled=!enabled;$('open-transfer-form').textContent='Transférer le dossier';
+ set($('transfer-message'),d.Transfert_Autonome_Actif_ACL!==true?'Transfert autonome désactivé dans ce document.':!Array.isArray(state.transferProofs)?'Preuves de transfert indisponibles.':!transferOpenDossier(d)?'Transfert non proposé pour un dossier clôturé, un rapport signé ou une levée de l’anonymat confirmée.':!candidates.length?'Aucun autre RC ou EC actif et habilité dans cette cellule.':!enabled&&!ui.busy?'Affectation non vérifiable. Actualisez.':'Le transfert change immédiatement le référent et invalide les anciens partages.');
+ const req=$('transfer-requests');req.replaceChildren();
+ if(Array.isArray(state.transferRequests)){const rows=state.transferRequests.filter(r=>sameId(r.Dossier,d.id));if(!rows.length)empty(req,'Aucune demande historique.');for(const r of rows)req.append(item('Ancienne demande #'+r.id+' · '+val(r.Nouvel_EC),val(r.Motif)+' · '+traceDate(r.Date_Demande),r.Statut==='En attente'?'Historique — non applicable ; refaire le transfert':val(r.Statut)));}
+ const hist=$('transfer-history');hist.replaceChildren();const applied=window.SigmaTransfertAutonome?.history(d,state.transferProofs);
+ if(!applied)empty(hist,'Historique des preuves indisponible. Actualisez.');else{if(!applied.length)empty(hist,'Aucun transfert autonome enregistré.');for(const r of applied)hist.append(item(val(r.Ancien_EC)+' → '+val(r.Nouvel_EC),traceDate(r.Date_Demande)+' · '+val(r.Motif)+' · Auteur : '+val(r.Auteur_Email,'non tracé'),'Affectation '+(r.Generation_Precedente+1)));}
+}
+async function saveTransfer(ev){ev.preventDefault();if(ui.busy)return;const d=selectedDossier(),target=$('transfer-cible').value,motif=$('transfer-motif').value.trim();let attempted=false,ok=false;
+ try{if(!transferAvailable(d)||!eligibleTransferEmails(d).includes(target))throw Error('Transfert indisponible ou cible non habilitée.');if(motif.length<8||motif.length>500)throw Error('Motif : 8 à 500 caractères.');if(!confirm('Transférer immédiatement le dossier à '+target+' ? Vous perdrez les droits liés à votre affectation. Les anciens partages et préparations seront invalidés.'))return;
+ ui.busy=true;attempted=true;await window.SigmaTransfertAutonome.apply(grist.docApi,d,shareIdentity(),target,motif);ok=true;
+ }catch(e){if(!attempted)set($('transfer-message'),'Action refusée : '+e.message);else status('Transfert refusé ou non confirmé. Vérifiez l’affectation après actualisation. '+e.message,true);}
+ finally{if(attempted){try{closeEditor('transfer-form');clearDrafts();resetRdv();closeDocument();ui.selected=null;$('dossier-detail').hidden=true;for(const id of ['dossier-title','dossier-meta','dossier-cloture','dossier-corrections','dossier-faits','dossier-entretiens','dossier-cr','dossier-rapports','dossier-rdv-list','dossier-rdv-history','suivi-avancement','dossier-signatures','suivi-referent','transfer-requests','transfer-history','dossier-share-list','cr-list','entretien-list','rapports-list','task-list','home-task-groups'])$(id)?.replaceChildren();$('transfer-cible').replaceChildren();$('dossier-share-email').replaceChildren();for(const k of ['dossiers','entretiens','cr','rapports','dossierPartages','transferProofs','transferRequests','crPublications','crDecisions','crPreps','crRevocations','crRenewals','crPersons','rdv','rdvHist','faits','discriminations','corrections'])state[k]=null;await reload();if(ok)status('Transfert confirmé par Grist. Actualisez si nécessaire pour vérifier les droits.');else status('Transfert refusé ou non confirmé. Contrôlez le référent avant toute nouvelle tentative.',true);}finally{finishMetierWrite();syncEditors();}}}
+}
+function appointmentAllowed(r){return Array.isArray(state.dossiers)&&state.dossiers.some(d=>Number(d.id)===Number(r.Dossier));}
+function rdvDate(t){return Number.isFinite(Number(t))&&Number(t)>0?new Date(Number(t)*1000):null;}
+function formatRdv(t){const d=rdvDate(t);return d?d.toLocaleString('fr-FR',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Paris'}):'Date invalide';}
+function sortRdv(list){return [...list].sort((a,b)=>Number(a.Debut)-Number(b.Debut));}
+function rdvContext(){return ui.tab==='dossiers' ? selectedDossier():null;}
+function placeRdvForm(){const panel=$('rdv-editor-panel'),target=ui.tab==='dossiers'?$('dossier-rdv-editor'):$('agenda-rdv-editor');if(panel.parentElement!==target){resetRdv();target.append(panel);}}
+function renderDossierRdv(d){placeRdvForm();const root=$('dossier-rdv-list');root.replaceChildren();const hist=$('dossier-rdv-history');hist.replaceChildren();const writable=activityWritable(d);$('dossier-rdv-editor').hidden=!writable;$('rdv-new-from-dossier').hidden=!writable;
+ if(!Array.isArray(state.rdv)){empty(root,'Rendez-vous indisponibles.');return;}
+ const rows=sortRdv(state.rdv.filter(r=>Number(r.Dossier)===Number(d.id)));if(!rows.length)empty(root,'Aucun rendez-vous.');
+ for(const r of rows){root.append(item(childLabel(r,'RDV #'+r.id)+' · '+formatRdv(r.Debut)+' – '+formatRdv(r.Fin),[r.Modalite,r.Lieu,r.Note_Non_Nominative,rdvTrace(r)].filter(Boolean).join(' · '),val(r.Statut),writable?()=>editRdv(r.id,true):undefined));if(linkedRdvEligible(r,d,state.entretiens)){const b=node('button','btn btn-primary','Enregistrer l’entretien avec compte rendu');b.type='button';b.addEventListener('click',()=>startLinkedEntretien(r.id,true));const alone=node('button','btn btn-light','Enregistrer l’entretien seul');alone.type='button';alone.addEventListener('click',()=>startLinkedEntretien(r.id,false));const actions=node('div','rdv-entretien-actions');actions.append(b,alone);root.append(actions);}else if(Array.isArray(state.entretiens)&&state.entretiens.some(e=>sameId(e.Rendez_Vous,r.id))){root.append(node('p','hint','Entretien associé : '+state.entretiens.filter(e=>sameId(e.Rendez_Vous,r.id)).map(e=>childLabel(e,'Entretien #'+e.id)).join(', ')));}for(const x of (state.rdvHist||[]).filter(x=>Number(x.RDV)===Number(r.id)))hist.append(item(childLabel(r,'RDV #'+r.id)+' · '+val(x.Action),val(x.Ancien_Statut)+' → '+val(x.Nouveau_Statut)+' · '+formatRdv(x.Nouveau_Debut)+' · Auteur : '+traceEmail(x.Auteur_Email)+' · '+traceDate(x.Date_Action)));}
+ if(!hist.children.length)empty(hist,Array.isArray(state.rdvHist)?'Aucun historique accessible.':'Historique indisponible.');
+ if(!writable){resetRdv();}if(writable){if(ui.editRdv&&!rows.some(r=>Number(r.id)===Number(ui.editRdv)))resetRdv();renderAgenda();}
+}
+function resetRdv(){openedEditors.delete('rdv-form');dirtyEditors.delete('rdv-form');ui.editRdv=null;$('rdv-form').reset();set($('rdv-message'),'');set($('rdv-form-title'),'Nouveau rendez-vous');$('rdv-save').textContent='Enregistrer le rendez-vous';}
+function editRdv(id,inDossier=false){const r=(state.rdv||[]).find(x=>Number(x.id)===Number(id));if(!r||!appointmentAllowed(r)||!activityWritable(dossierById(r.Dossier)))return;
+ if(!inDossier&&ui.tab!=='agenda'){if(openedEditors.size&&!abandonEditors())return;nav('agenda');}else if(dirtyEditors.has('rdv-form')&&!confirm('Abandonner le rendez-vous non enregistré ?'))return;resetRdv();ui.editRdv=id;$('rdv-dossier').value=String(r.Dossier);$('rdv-dossier').disabled=true;
+ for(const [id,k] of [['rdv-modalite','Modalite'],['rdv-statut','Statut'],['rdv-lieu','Lieu'],['rdv-note','Note_Non_Nominative']])$(id).value=String(r[k]||'');
+ const paris=(ts)=>{const d=rdvDate(ts);if(!d)return '';const x=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Paris',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(d);return x.replace(' ','T');};
+ $('rdv-debut').value=paris(r.Debut);$('rdv-fin').value=paris(r.Fin);
+ set($('rdv-form-title'),'Modifier le rendez-vous #'+id);$('rdv-save').textContent='Enregistrer la modification';updateRdvSaveControl();openEditor('rdv-form',false);$('rdv-form').scrollIntoView?.({block:'start',behavior:'smooth'});
+}
+function parisStamp(s){if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(s))throw Error('Date/heure invalide.');
+ const [year,month,day,hour,min]=s.match(/\d+/g).map(Number);
+ const naive=Date.UTC(year,month-1,day,hour,min);if(!Number.isFinite(naive))throw Error('Date invalide.');
+ const fmt=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Paris',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+ const candidates=[1,2].map(offset=>naive-offset*3600000).filter(timestamp=>fmt.format(new Date(timestamp)).replace(' ','T')===s);
+ if(candidates.length!==1)throw Error(candidates.length?'Heure ambiguë au passage à l’heure d’hiver. Choisir une autre heure.':'Heure inexistante ou date invalide à Paris.');
+ return Math.floor(candidates[0]/1000);
+}
+function fmtParisDate(ts){const d=new Date(ts);return new Intl.DateTimeFormat('fr-FR',{timeZone:'Europe/Paris',dateStyle:'short'}).format(d);}
+function dateBounds(date,mode){let [y,m,d]=date.split('-').map(Number);let first=new Date(Date.UTC(y,m-1,d));if(Number.isNaN(first.getTime()))return null;
+ if(mode==='semaine')first.setUTCDate(first.getUTCDate()-(first.getUTCDay()+6)%7);
+ if(mode==='mois')first.setUTCDate(1);
+ const last=new Date(first);if(mode==='jour')last.setUTCDate(last.getUTCDate()+1);else if(mode==='semaine')last.setUTCDate(last.getUTCDate()+7);else last.setUTCMonth(last.getUTCMonth()+1);
+ const key=x=>x.toISOString().slice(0,10);
+ return {begin:parisStamp(key(first)+'T00:00'),end:parisStamp(key(last)+'T00:00'),first:last&&first,last};
+}
+
+function updateRdvSaveControl(){const ds=$('rdv-dossier');$('rdv-save').disabled=!quickEnabled()||!Array.isArray(state.rdv)||!Array.isArray(state.rdvHist)||!Array.isArray(state.dossiers)||ui.busy||!activityWritable(dossierById(ds.value));}
+function renderAgenda(){if(ui.tab==='agenda')placeRdvForm();$('rdv-editor-panel').hidden=!quickEnabled()||!(state.dossiers||[]).some(d=>activityWritable(d)&&(!rdvContext()||Number(d.id)===Number(rdvContext().id)));const root=$('agenda-list');root.replaceChildren();const ds=$('rdv-dossier'),prev=ds.value;ds.replaceChildren(new Option('— Choisir un dossier accessible —',''));
+ for(const d of (state.dossiers||[]).filter(d=>activityWritable(d)&&(!rdvContext()||Number(d.id)===Number(rdvContext().id))))ds.add(new Option(dossierLabel(d.id)+' · '+val(d.Statut),String(d.id)));
+ if([...ds.options].some(o=>o.value===prev))ds.value=prev;
+ if(ui.editRdv){const r=(state.rdv||[]).find(x=>Number(x.id)===Number(ui.editRdv));if(r)ds.value=String(r.Dossier);}
+ if(rdvContext()&&activityWritable(rdvContext()))ds.value=String(rdvContext().id);ds.disabled=!!rdvContext()||!!ui.editRdv||!quickEnabled();updateRdvSaveControl();syncEditors();
+ if(state.rdv===null){empty(root,'Table des rendez-vous indisponible : vérifier import et ACL.');return;}
+ const date=$('agenda-date').value||localDate(new Date()),mode=$('agenda-mode').value;
+ let range;try{range=dateBounds(date,mode);}catch(e){set($('agenda-period'),'Date invalide : '+e.message);return;}if(!range)return;
+ const rows=sortRdv(state.rdv.filter(r=>appointmentAllowed(r)&&Number(r.Debut)<range.end&&Number(r.Fin)>=range.begin));
+ set($('agenda-period'),fmtParisDate(range.begin)+' — '+fmtParisDate((range.end-1)*1000)+' · '+rows.length+' rendez-vous');
+ if(!rows.length)empty(root,'Aucun rendez-vous accessible sur cette période.');
+ for(const r of rows)root.append(item(childLabel(r,'RDV #'+r.id)+' · '+formatRdv(r.Debut)+' → '+new Date(Number(r.Fin)*1000).toLocaleTimeString('fr-FR',{timeZone:'Europe/Paris',hour:'2-digit',minute:'2-digit'}),dossierLabel(r.Dossier)+' · '+(ownDossier(dossierById(r.Dossier))?'Personnel':collaborateDossier(dossierById(r.Dossier))?'Collaboration':'Consultation')+' · '+val(r.Modalite)+' · '+val(r.Lieu,'Lieu non précisé')+' · '+rdvTrace(r),val(r.Statut,'Prévu'),activityWritable(dossierById(r.Dossier))?()=>editRdv(r.id):()=>showDossier(r.Dossier,'rdv')));
+}
+function shiftAgenda(delta){const d=new Date(($('agenda-date').value||localDate(new Date()))+'T12:00:00');const mode=$('agenda-mode').value;if(mode==='jour')d.setDate(d.getDate()+delta);else if(mode==='semaine')d.setDate(d.getDate()+7*delta);else d.setMonth(d.getMonth()+delta);$('agenda-date').value=localDate(d);renderAgenda();}
+async function saveRdv(ev){ev.preventDefault();if(ui.busy)return;const msg=$('rdv-message');
+ try{if(!quickEnabled()||ui.busy||!Array.isArray(state.rdv)||!Array.isArray(state.rdvHist))throw Error('Rendez-vous/historique non accessibles.');
+ const dossier=Number($('rdv-dossier').value);if(!Number.isSafeInteger(dossier)||!activityWritable(dossierById(dossier)))throw Error('Dossier non accessible.');
+ const start=parisStamp($('rdv-debut').value),end=parisStamp($('rdv-fin').value);
+ if(end<=start||end-start>12*3600)throw Error('Fin après début et durée maximale de 12 heures.');
+ const modalite=$('rdv-modalite').value,statut=$('rdv-statut').value,validModes=['Présentiel','Téléphone','Visioconférence','Autre'],validStats=['Prévu','Confirmé','Reporté','Annulé','Terminé'];
+ if(!validModes.includes(modalite)||!validStats.includes(statut))throw Error('Modalité ou statut invalide.');
+ const lieu=$('rdv-lieu').value.trim(),note=$('rdv-note').value.trim();if(lieu.length>120||note.length>500)throw Error('Champ trop long.');
+ const record={Dossier:dossier,Debut:start,Fin:end,Modalite:modalite,Statut:statut,Lieu:lieu,Note_Non_Nominative:note};
+ const old=ui.editRdv?(state.rdv||[]).find(x=>Number(x.id)===Number(ui.editRdv)):null;
+ if(ui.editRdv&&!old)throw Error('Rendez-vous modifié ou inaccessible.');
+ if(old&&Number(old.Dossier)!==dossier)throw Error('Changement de dossier interdit.');
+ ui.busy=true;$('rdv-save').disabled=true;
+ if(old){const fresh=C.rows(await grist.docApi.fetchTable(METIER_TABLES.rdv)).find(r=>Number(r.id)===Number(old.id));
+  if(!fresh||['Debut','Fin','Statut','Modalite','Dossier','Lieu','Note_Non_Nominative'].some(k=>String(fresh[k])!==String(old[k])))throw Error('Rendez-vous modifié entretemps : actualiser.');}
+ if(!confirm(old?'Enregistrer le changement de rendez-vous et son historique ?':'Créer ce rendez-vous fictif ?'))return;
+ const {Dossier:unchangedDossier,...changes}=record;
+ const actions=old?[['UpdateRecord',METIER_TABLES.rdv,old.id,changes],['AddRecord',METIER_TABLES.rdvHist,null,{RDV:old.id,Action:'Modification',Ancien_Debut:Number(old.Debut),Ancien_Fin:Number(old.Fin),Ancien_Statut:String(old.Statut||''),Nouveau_Debut:start,Nouveau_Fin:end,Nouveau_Statut:statut}]]:[['AddRecord',METIER_TABLES.rdv,null,record]];
+ await grist.docApi.applyUserActions(actions);resetRdv();await reload();set(msg,'Rendez-vous enregistré par Grist.');status('Rendez-vous enregistré par Grist.');
+ }catch(e){set(msg,'Rendez-vous refusé : '+(e?.message||e));}finally{finishMetierWrite();renderAgenda();if(ui.tab==='dossiers'&&selectedDossier())renderDossierRdv(selectedDossier());}
+}
+
+// V2.8.0.5.4 — Composition : ACL Grist distinctes des habilitations d’accès.
+const MEMBER_TABLE='SIGMA_MEMBRES_CELLULE', MEMBER_HISTORY='SIGMA_V2_MEMBRES_HISTORIQUE_TEST';
+const memberFields=[
+ ['Nom','Nom','text',true],['Prenom','Prénom','text',true],['Genre','Genre','select',false,['Femme','Homme','Non binaire','Non renseigné']],
+ ['Fonction','Fonction','select',true,['Médecin/Infirmier','RH','Référent égalité','Psychologue','Assistant social','Autre']],['Role','Rôle dans la cellule','text',true],['Statut_Professionnel','Statut professionnel','text',false],['Email_Professionnel','Courriel professionnel','email',false],['Telephone_Professionnel','Téléphone professionnel','tel',false],
+ ['Date_Entree','Date d’entrée','date',true],['Date_Sortie','Date de sortie (dernier jour inclus)','date',false],['Quotite','Temps consacré / quotité','number',false],['Unite_Quotite','Unité','select',false,['ETP','Heures/semaine','Jours/an','Autre']],['Periode_Quotite','Période de référence','text',false],['Formation_Recue','Formation reçue','checkbox',false],['Date_Formation_Prealable','Date de formation préalable','date',false],['Date_Derniere_Formation','Date de dernière formation continue','date',false],['Formations_Details','Formations suivies / précisions','textarea',false],['Besoins_Formation','Besoins de formation','textarea',false]
+];
+// R12.11 — Période de quotité conservée dans Grist et le journal, masquée dans la fiche.
+const memberEditableFields=memberFields.filter(([key])=>key!=='Periode_Quotite');
+// R12.10 — Détails conditionnels de la formation, sans suppression des données existantes.
+const memberTrainingFields=['Date_Formation_Prealable','Date_Derniere_Formation','Formations_Details'];
+function syncMemberTraining(root){const received=root.querySelector('[name="Formation_Recue"]')?.checked===true;for(const key of memberTrainingFields){const el=root.querySelector('[name="'+key+'"]');if(el){el.parentElement.hidden=!received;el.disabled=!received;}}}
+let compositionEdit=null;
+function compositionCells(){return (state.cellules||[]).filter(c=>c.Archivee===false&&(ui.techOwner||c.Composition_Lecture_UI_ACL===true));}
+function compositionCanWrite(c){return Boolean(c&&c.Archivee===false&&!ui.techOwner&&c.Composition_RC_UI_ACL===true&&quickEnabled()&&Array.isArray(state.membres)&&Array.isArray(state.membresHist));}
+function refreshCompositionNavigation(){const allowed=compositionCells().length>0;const b=document.querySelector('[data-tab="composition"]');b.hidden=!allowed;b.disabled=!allowed;if(!allowed&&ui.tab==='composition'){closeComposition();nav('accueil');}}
+function memberName(r){return [r.Prenom,r.Nom].filter(Boolean).join(' ')||r.Nom_Fonction||'Fiche à compléter';}
+function memberStatus(r,today){if(!r.Nom||!r.Prenom||!r.Date_Entree)return 'À compléter';if(Number(r.Date_Entree)>today)return 'À venir';if(r.Date_Sortie&&Number(r.Date_Sortie)<today)return 'Ancien membre';return 'Actif';}
+function memberSnapshot(r){return r?Object.fromEntries(['Cellule','Nom_Fonction',...memberFields.map(f=>f[0])].map(k=>[k,r[k]??null])):{};}
+function memberFingerprint(r){return JSON.stringify(memberSnapshot(r));}
+function memberDateInput(v){if(!v)return '';const d=new Date(Number(v)*1000);return Number.isFinite(d.valueOf())?d.toISOString().slice(0,10):'';}
+function memberPayload(cell,values,previousTraining={}){const data={Cellule:Number(cell)};if(!Number.isSafeInteger(data.Cellule)||data.Cellule<=0)throw Error('Cellule invalide.');
+ for(const [key,label,type,required,options] of memberEditableFields){if(values.Formation_Recue!==true&&memberTrainingFields.includes(key)){data[key]=previousTraining[key]??(type==='date'?null:'');continue;}let v=values[key];if(type==='checkbox')v=v===true;else if(type==='date')v=isoToEpoch(String(v||''));else if(type==='number'){v=v===''||v==null?0:Number(v);if(!Number.isFinite(v)||v<0)throw Error('Quotité invalide.');}else{v=String(v??'').trim();if(v.length>(type==='textarea'?1000:200))throw Error(label+' trop long.');if(options&&v&&!options.includes(v))throw Error(label+' invalide.');if(type==='email'&&v&&!validEmail(v))throw Error('Courriel professionnel invalide.');}if(required&&!v)throw Error(label+' obligatoire.');data[key]=v;}
+ if(data.Date_Sortie&&data.Date_Sortie<data.Date_Entree)throw Error('La date de sortie précède la date d’entrée.');
+ if(data.Quotite>0&&!data.Unite_Quotite)throw Error('Préciser l’unité de quotité.');
+ if(data.Unite_Quotite==='ETP'&&data.Quotite>1)throw Error('ETP compris entre 0 et 1 (ex. 0,2).');
+ if(data.Formation_Recue&&data.Date_Formation_Prealable&&data.Date_Derniere_Formation&&data.Date_Derniere_Formation<data.Date_Formation_Prealable)throw Error('Dates de formation incohérentes.');
+ data.Nom_Fonction=data.Prenom+' '+data.Nom;return data;
+}
+function closeComposition(){compositionEdit=null;$('composition-editor').hidden=true;$('composition-fields').replaceChildren();}
+function openComposition(row){const cell=compositionCells().find(c=>Number(c.id)===Number($('composition-cell').value));if(ui.busy||!compositionCanWrite(cell)||row&&Number(row.Cellule)!==Number(cell.id))return;if(!confirmDiscard(compositionChanged()))return;
+ compositionEdit={cell:Number(cell.id),id:row?Number(row.id):null,fingerprint:row?memberFingerprint(row):null,previousTraining:Object.fromEntries(memberTrainingFields.map(k=>[k,row?.[k]]))};const root=$('composition-fields');root.replaceChildren();set($('composition-title'),row?'Modifier la fiche membre #'+row.id:'Nouveau membre');
+ for(const [key,label,type,required,options] of memberEditableFields){const wrap=node('label','field',label+(required?' *':''));const el=node(type==='select'?'select':type==='textarea'?'textarea':'input');el.name=key;el.required=required;if(type==='select'){el.add(new Option('— Non renseigné —',''));for(const v of options)el.add(new Option(v,v));if(row?.[key]&&!options.includes(row[key]))el.add(new Option(row[key]+' (ancienne valeur)',row[key]));}else if(type==='textarea'){el.rows=3;el.maxLength=1000;}else{el.type=type;if(type==='number'){el.min='0';el.step='any';}else if(type!=='date'&&type!=='checkbox')el.maxLength=200;}
+ if(type==='checkbox'){el.checked=row?.[key]===true;wrap.classList.add('member-check');if(key==='Formation_Recue')el.addEventListener('change',()=>syncMemberTraining(root));}else el.value=type==='date'?memberDateInput(row?.[key]):String(row?.[key]??'');wrap.append(el);root.append(wrap);}
+ syncMemberTraining(root);compositionEdit.uiBaseline=formSnapshot(root);$('composition-editor').hidden=false;$('composition-editor').scrollIntoView?.({block:'start'});}
+function renderComposition(){const cells=compositionCells(),sel=$('composition-cell'),prev=sel.value;sel.replaceChildren();for(const c of cells)sel.add(new Option(cellLabel(c),String(c.id)));if(cells.some(c=>String(c.id)===prev))sel.value=prev;const cell=cells.find(c=>Number(c.id)===Number(sel.value));const writable=compositionCanWrite(cell),root=$('composition-list'),hist=$('composition-history');root.replaceChildren();hist.replaceChildren();$('composition-metrics').replaceChildren();$('composition-new').hidden=!writable;$('composition-new').disabled=ui.busy;$('composition-history-panel').hidden=!cell||!(writable||ui.techOwner);set($('composition-mode'),writable?'Responsable de cellule · création et modification':cell?'Lecture seule · données autorisées':'Aucune cellule accessible.');
+ if(!cell||!Array.isArray(state.membres)){empty(root,'Répertoire indisponible ou accès non autorisé.');return;}
+ const today=isoToEpoch(localDate(new Date())),rows=state.membres.filter(r=>Number(r.Cellule)===Number(cell.id));const active=rows.filter(r=>memberStatus(r,today)==='Actif');$('composition-metrics').append(metric('Membres actifs',String(active.length),'À la date du jour'),metric('Formation reçue',String(active.filter(r=>r.Formation_Recue===true).length),'Membres actifs'),metric('Autres fiches visibles',String(rows.length-active.length),'Anciennes, futures ou incomplètes'));
+ const term=$('composition-search').value.trim().toLocaleLowerCase('fr');const filtered=rows.filter(r=>[memberName(r),r.Fonction,r.Role].join(' ').toLocaleLowerCase('fr').includes(term));for(const r of filtered.sort((a,b)=>memberName(a).localeCompare(memberName(b),'fr'))){const el=node('div','record'),info=node('div','record-main');info.append(node('strong',null,memberName(r)),node('small',null,[r.Fonction,r.Role,r.Statut_Professionnel].filter(Boolean).join(' · ')||'Fonction non renseignée'),node('small',null,'Entrée : '+C.formatDate(r.Date_Entree)+' · Sortie : '+C.formatDate(r.Date_Sortie)),node('small',null,'Quotité : '+(r.Unite_Quotite?String(r.Quotite??0)+' '+r.Unite_Quotite:'Non renseignée')),node('small',null,'Formation : '+(r.Formation_Recue===true?'Oui':'Non renseignée ou non reçue')));const details=node('details');details.append(node('summary',null,'Informations complémentaires'));for(const [key,label,type] of memberFields){if(['Nom','Prenom','Fonction','Role','Statut_Professionnel','Date_Entree','Date_Sortie','Quotite','Unite_Quotite','Periode_Quotite','Formation_Recue'].includes(key))continue;details.append(node('small',null,label+' : '+(type==='date'?C.formatDate(r[key]):val(r[key]))));}info.append(details);el.append(info);const aside=node('div','record-aside');aside.append(chip(memberStatus(r,today)));if(writable){const b=node('button','btn btn-light','Modifier');b.type='button';b.disabled=ui.busy;b.addEventListener('click',()=>openComposition(r));aside.append(b);}el.append(aside);root.append(el);}if(!filtered.length)empty(root,'Aucun membre correspondant.');
+ if(!$('composition-history-panel').hidden){if(!Array.isArray(state.membresHist)){empty(hist,'Journal indisponible : écriture bloquée.');return;}const logs=state.membresHist.filter(r=>Number(r.Cellule_ACL)===Number(cell.id)).sort((a,b)=>Number(b.id)-Number(a.id));for(const r of logs){const block=node('div','record'),info=node('div','record-main');info.append(node('strong',null,val(r.Action)+' · Membre #'+r.Membre),node('small',null,traceEmail(r.Auteur_Email)+' · '+traceDate(r.Date_Action)));const det=node('details');det.append(node('summary',null,'Valeurs avant / après'));try{const before=JSON.parse(r.Avant_JSON),after=JSON.parse(r.Apres_JSON);for(const [key,label,type] of memberFields){if(JSON.stringify(before[key]??null)===JSON.stringify(after[key]??null))continue;const fmt=v=>type==='date'?C.formatDate(v):typeof v==='boolean'?(v?'Oui':'Non'):val(v);det.append(node('small',null,label+' : '+fmt(before[key])+' → '+fmt(after[key])));}}catch{det.append(node('small',null,'Détail non lisible.'));}info.append(det);block.append(info);hist.append(block);}if(!logs.length)empty(hist,'Aucune modification journalisée.');}
+}
+async function saveComposition(ev){ev.preventDefault();if(ui.busy||!compositionEdit)return;const snapshot=compositionEdit,msg=$('composition-message');const cell=compositionCells().find(c=>Number(c.id)===snapshot.cell);if(!compositionCanWrite(cell)){set(msg,'Écriture non autorisée. Actualiser.');return;}try{const values=Object.fromEntries([...$('composition-fields').querySelectorAll('[name]')].map(el=>[el.name,el.type==='checkbox'?el.checked:el.value]));const data=memberPayload(snapshot.cell,values,snapshot.previousTraining);ui.busy=true;$('composition-save').disabled=true;const [rawCells,rawMembers]=await Promise.all([grist.docApi.fetchTable('SIGMA_CELLULES'),grist.docApi.fetchTable(MEMBER_TABLE)]);const freshCell=C.rows(rawCells).find(c=>Number(c.id)===snapshot.cell);if(!compositionCanWrite(freshCell))throw Error('Habilitation RC ou cellule devenue indisponible.');const fresh=snapshot.id?C.rows(rawMembers).find(r=>Number(r.id)===snapshot.id):null;if(snapshot.id&&(!fresh||memberFingerprint(fresh)!==snapshot.fingerprint))throw Error('Fiche modifiée ou devenue inaccessible : actualiser avant de reprendre.');data.Periode_Quotite=fresh?(fresh.Periode_Quotite??null):'';if(fresh&&memberFingerprint(fresh)===memberFingerprint(data)){set(msg,'Aucune modification.');return;}
+ const {Cellule,Periode_Quotite,...fields}=data;const id=snapshot.id||-1;const actions=[fresh?['UpdateRecord',MEMBER_TABLE,id,fields]:['AddRecord',MEMBER_TABLE,id,data],['AddRecord',MEMBER_HISTORY,null,{Membre:id,Action:fresh?'Correction':'Création',Avant_JSON:JSON.stringify(memberSnapshot(fresh)),Apres_JSON:JSON.stringify(memberSnapshot(data))}]];await grist.docApi.applyUserActions(actions);closeComposition();await reload();set(msg,'Fiche membre enregistrée et journalisée.');}catch(e){set(msg,'Enregistrement refusé : '+(e?.message||e));}finally{finishMetierWrite();$('composition-save').disabled=false;renderComposition();}}
+function initComposition(){$('composition-cell').addEventListener('change',()=>{if(ui.busy||!confirmDiscard(compositionChanged())){if(compositionEdit)$('composition-cell').value=String(compositionEdit.cell);return;}closeComposition();set($('composition-message'),'');renderComposition();});$('composition-search').addEventListener('input',renderComposition);$('composition-new').addEventListener('click',()=>openComposition());$('composition-cancel').addEventListener('click',()=>{if(!ui.busy&&confirmDiscard(compositionChanged()))closeComposition();});$('composition-form').addEventListener('submit',saveComposition);}
+
+
+// V2.8.0.5.5 : identités séparées, chargées uniquement dans leur onglet.
+const PERSON_TABLE='SIGMA_V2_PERSONNES_TEST', PERSON_LOG='SIGMA_V2_PERSONNES_HISTORIQUE_TEST';
+const PERSON_ROLES=['Déclarant','Victime','Témoin','Personne mise en cause','Autre'];
+const PERSON_FIELDS=[
+ ['Nom','Nom','text',120],['Prenom','Prénom','text',120],
+ ['Genre','Genre',['Femme','Homme','Autre (à préciser)','Non connue']],['Precision_Genre','Précision du genre','text',120],
+ ['Categorie','Catégorie professionnelle',['A+','A','B','C','Autre (à préciser)','Non connue']],['Precision_Categorie','Précision de la catégorie','text',120],
+ ['Qualite_Professionnelle','Qualité professionnelle',['Fonctionnaire','Contractuelle','Stagiaire','Apprenti','Retraitée',"Ancien personne ayant quitté le ministère depuis moins d'un an",'Étudiant/usager','Autre (à préciser)','Non connue']],['Precision_Qualite','Précision de la qualité','text',120],
+ ['Age','Tranche d’âge',['<30 ans','30-39 ans','40-49 ans','50 et plus','Non connue']],
+ ['Lieu_Activite','Lieu d’activité','text',250],['Departement','Département (code ou libellé)','text',100],
+ ['Courriel','Courriel','email',254],['Telephone','Téléphone','tel',50],
+ ['Relation_Hierarchique','Relation de la personne mise en cause',['Supérieur(e) hiérarchique','Collègue','Autre (à préciser)']],['Precision_Relation','Précision de la relation','text',120]
+];
+let personRows=[],personLogs=[],personSeq=0,personEdit=null,personLoaded=false;
+const personList=v=>Array.isArray(v)?v.filter(x=>x!=='L'):[];
+const personWritable=d=>Boolean(initialWritable(d));
+function personSnapshot(r){return Object.fromEntries([['Qualites',PERSON_ROLES.filter(x=>personList(r?.Qualites).includes(x))],...PERSON_FIELDS.map(([k])=>[k,String(r?.[k]??'')])]);}
+function personFingerprint(r){return JSON.stringify(personSnapshot(r));}
+function personPayload(raw){const roles=PERSON_ROLES.filter(x=>personList(raw.Qualites).includes(x));if(!roles.length)throw Error('Sélectionnez au moins une qualité dans le dossier.');const out={Qualites:['L',...roles]};for(const [k,label,type,max] of PERSON_FIELDS){const v=String(raw[k]??'').trim();if(Array.isArray(type)){if(v&&!type.includes(v))throw Error(label+' : modalité invalide.');}else if(v.length>max)throw Error(label+' : longueur excessive.');out[k]=v;}if(!out.Genre)throw Error('Renseignez le genre ou Non connue.');for(const [k,p] of [['Genre','Precision_Genre'],['Categorie','Precision_Categorie'],['Qualite_Professionnelle','Precision_Qualite'],['Relation_Hierarchique','Precision_Relation']]){if(out[k]==='Autre (à préciser)'&&!out[p])throw Error('Précision obligatoire : '+k);if(out[k]!=='Autre (à préciser)')out[p]='';}if(!roles.includes('Personne mise en cause')){out.Relation_Hierarchique='';out.Precision_Relation='';}return out;}
+const PERSON_PRECISIONS=[['Genre','Precision_Genre'],['Categorie','Precision_Categorie'],['Qualite_Professionnelle','Precision_Qualite'],['Relation_Hierarchique','Precision_Relation']];
+function personField(key,fields=$('person-fields')){return fields.querySelector('[name="'+key+'"]');}
+function personConditional(fields=$('person-fields')){
+ const cause=[...fields.querySelectorAll('[name="Qualites"]')].some(el=>el.checked&&el.value==='Personne mise en cause');
+ function toggle(key,visible,required=false){const el=personField(key,fields);el.parentElement.hidden=!visible;el.disabled=!visible;el.required=visible&&required;if(!visible){el.value='';el.removeAttribute('aria-invalid');}}
+ toggle('Relation_Hierarchique',cause);
+ for(const [key,precision] of PERSON_PRECISIONS)toggle(precision,(key!=='Relation_Hierarchique'||cause)&&personField(key,fields).value==='Autre (à préciser)',true);
+}
+function clearPersonErrors(fields=$('person-fields')){for(const el of fields.querySelectorAll('[aria-invalid]'))el.removeAttribute('aria-invalid');for(const el of fields.querySelectorAll('.person-field-error'))el.remove();}
+function personValidate(fields=$('person-fields'),feedback=$('person-feedback')){
+ clearPersonErrors(fields);
+ const fail=(el,msg)=>{el.setAttribute('aria-invalid','true');const err=node('small','person-field-error',msg);el.parentElement.append(err);set(feedback,msg);el.focus();el.scrollIntoView({block:'nearest'});return false;};
+ const roles=[...fields.querySelectorAll('[name="Qualites"]')];if(!roles.some(el=>el.checked))return fail(roles[0],'Sélectionnez au moins une qualité dans le dossier.');
+ if(!personField('Genre',fields).value)return fail(personField('Genre',fields),'Renseignez le genre ou sélectionnez « Non connue ».');
+ for(const [key,precision] of PERSON_PRECISIONS){const el=personField(precision,fields);if(!el.disabled&&el.required&&!el.value.trim())return fail(el,'Veuillez renseigner : '+PERSON_FIELDS.find(f=>f[0]===precision)[1]+'.');}
+ for(const el of fields.querySelectorAll('input, select'))if(!el.disabled&&!el.validity.valid)return fail(el,PERSON_FIELDS.find(f=>f[0]===el.name)?.[1]+ ' : '+el.validationMessage);
+ set(feedback,'');return true;
+}
+function closePerson(){personEdit=null;const dlg=$('person-dialog');if(dlg.open)dlg.close();$('person-form').reset();personConditional();set($('person-feedback'),'');}
+function clearPersons(){personSeq++;personLoaded=false;personRows=[];personLogs=[];closePerson();$('person-list').replaceChildren();$('person-add').hidden=true;set($('person-status'),'');}
+function renderPersons(){const root=$('person-list');root.replaceChildren();const d=selectedDossier();const writable=personLoaded&&personWritable(d);$('person-add').hidden=!writable;if(!personLoaded)return;for(const r of personRows){const card=node('div','record'),info=node('div','record-main');info.append(node('strong',null,childLabel(r,'Personne #'+r.id)+' · '+([r.Prenom,r.Nom].filter(Boolean).join(' ')||'Identité non renseignée')),node('small',null,personList(r.Qualites).join(' · ')));for(const [k,label] of PERSON_FIELDS){if(!['Nom','Prenom'].includes(k)&&r[k])info.append(node('small',null,label+' : '+r[k]));}info.append(node('small',null,'Créé par : '+traceEmail(r.Createur_Email)+' · '+traceDate(r.Date_Creation)));const log=personLogs.filter(x=>Number(x.Personne)===Number(r.id)&&x.Action==='Correction').sort((a,b)=>Number(b.id)-Number(a.id))[0];if(log)info.append(node('small',null,'Dernière correction journalisée : '+traceEmail(log.Auteur_Email)+' · '+traceDate(log.Date_Action)+' · '+val(log.Champs)));card.append(info);if(writable){const b=node('button','btn btn-light','Modifier');b.type='button';b.addEventListener('click',()=>openPerson(r));card.append(b);}root.append(card);}if(!personRows.length)empty(root,'Aucune fiche personne accessible. Une saisine peut rester anonyme.');}
+// V2.9.3.1.1.2 — synchronise la lecture des personnes et le bloc de transmission.
+function syncTransmissionPersons(rows){state.crPersons=rows;const d=selectedDossier();if(d&&ui.tab==='dossiers'&&ui.detailTab==='personnes')renderCombinedEntretiens(d,C.relation(state,d.id));}
+async function loadPersons(){clearPersons();const d=selectedDossier();if(!d||ui.tab!=='dossiers'||ui.detailTab!=='personnes')return;const id=Number(d.id),seq=personSeq;set($('person-status'),'Chargement des informations autorisées…');try{const [ds,ps,ls]=await Promise.all([grist.docApi.fetchTable(C.TABLES.dossiers),grist.docApi.fetchTable(PERSON_TABLE),grist.docApi.fetchTable(PERSON_LOG)]);if(seq!==personSeq||ui.tab!=='dossiers'||ui.detailTab!=='personnes'||Number(ui.selected)!==id)return;const fresh=C.rows(ds).find(x=>Number(x.id)===id);if(!fresh)throw Error('Dossier inaccessible.');const fields=['Dossier','Qualites','Createur_Email','Date_Creation',...PERSON_FIELDS.map(x=>x[0])];if(fields.some(k=>!Array.isArray(ps[k])))throw Error('Configuration des personnes indisponible.');const freshPersons=C.rows(ps);syncTransmissionPersons(freshPersons);personRows=freshPersons.filter(r=>Number(r.Dossier)===id);personLogs=C.rows(ls).filter(r=>personRows.some(p=>Number(p.id)===Number(r.Personne)));personLoaded=true;set($('person-status'),'Informations nominatives protégées par les ACL. Ne pas les recopier dans les champs non nominatifs.');renderPersons();$('person-add').hidden=!personWritable(fresh);}catch(e){if(seq===personSeq){syncTransmissionPersons(null);clearPersons();set($('person-status'),'Données indisponibles ou accès refusé. Vérifiez la configuration et les habilitations.');}}}
+function openPerson(r=null){const d=selectedDossier();if(!personLoaded||!personWritable(d)||ui.busy)return;personEdit={id:r?.id||0,dossier:d.id,fingerprint:r?personFingerprint(r):''};$('person-form').reset();for(const el of $('person-fields').querySelectorAll('[name]')){if(el.name==='Qualites')el.checked=personList(r?.Qualites).includes(el.value);else el.value=String(r?.[el.name]??(el.name==='Genre'?'Non connue':''));}personConditional();personEdit.uiBaseline=formSnapshot($('person-fields'));clearPersonErrors();set($('person-feedback'),'');$('person-dialog').showModal();}
+async function savePerson(ev){ev.preventDefault();if(ui.busy||!personEdit||!personWritable(selectedDossier()))return;personConditional();if(!personValidate())return;const snap=personEdit;try{const payload=readPersonFields($('person-fields'));ui.busy=true;$('person-save').disabled=true;$('person-fields').disabled=true;const [ds,ps]=await Promise.all([grist.docApi.fetchTable(C.TABLES.dossiers),grist.docApi.fetchTable(PERSON_TABLE)]);const freshD=C.rows(ds).find(d=>Number(d.id)===Number(snap.dossier));if(!personWritable(freshD)||Number(ui.selected)!==Number(snap.dossier)||personEdit!==snap)throw Error('Droits ou dossier modifiés. Actualisez.');const fresh=snap.id?C.rows(ps).find(r=>Number(r.id)===Number(snap.id)&&Number(r.Dossier)===Number(snap.dossier)):null;if(snap.id&&(!fresh||personFingerprint(fresh)!==snap.fingerprint))throw Error('Fiche modifiée ou inaccessible. Actualisez.');const changes=Object.keys(payload).filter(k=>!fresh||JSON.stringify(personSnapshot(fresh)[k])!==JSON.stringify(personSnapshot(payload)[k]));if(!changes.length){closePerson();set($('person-status'),'Aucune modification.');return;}const id=snap.id||-1;const actions=[fresh?['UpdateRecord',PERSON_TABLE,id,Object.fromEntries(changes.map(k=>[k,payload[k]]))]:['AddRecord',PERSON_TABLE,id,{Dossier:snap.dossier,...payload}],['AddRecord',PERSON_LOG,null,{Personne:id,Action:fresh?'Correction':'Création',Champs:changes.join(', ')}]];await grist.docApi.applyUserActions(actions);syncTransmissionPersons(null);closePerson();await loadPersons();}catch(e){set($('person-feedback'),'Enregistrement refusé. Vérifiez les droits et la saisie, puis actualisez si nécessaire.');}finally{ui.busy=false;$('person-save').disabled=false;$('person-fields').disabled=false;}}
+function buildPersonFields(fields,feedback){fields.classList.add("person-fields");const group=node('fieldset','motif-fieldset');group.append(node('legend',null,'Qualités dans le dossier (plusieurs possibles)'));for(const role of PERSON_ROLES){const label=node('label','field'),input=node('input');input.type='checkbox';input.name='Qualites';input.value=role;label.append(input,document.createTextNode(' '+role));group.append(label);}fields.append(group);for(const [key,title,type,max] of PERSON_FIELDS){const label=node('label','field',title),el=node(Array.isArray(type)?'select':'input');el.name=key;if(Array.isArray(type)){el.append(new Option('— Non renseigné —',''));for(const v of type)el.append(new Option(v,v));}else{el.type=type;el.maxLength=max;el.autocomplete='off';}label.append(el);fields.append(label);} fields.addEventListener('change',()=>{personConditional(fields);set(feedback,'');clearPersonErrors(fields);});fields.addEventListener('input',e=>{e.target.removeAttribute('aria-invalid');e.target.parentElement.querySelector('.person-field-error')?.remove();set(feedback,'');});personField("Genre",fields).value="Non connue";personConditional(fields);}
+function readPersonFields(fields){const raw={Qualites:[]};for(const el of fields.querySelectorAll('[name]')){if(el.name==='Qualites'){if(el.checked)raw.Qualites.push(el.value);}else raw[el.name]=el.value;}return personPayload(raw);}
+function renumberNewPersons(){[...$('new-person-list').children].forEach((card,i)=>set(card.querySelector('.new-person-title'),'Personne '+(i+1)));}
+function addNewPerson(){if(ui.busy||$('new-person-add').disabled)return;const card=node('section','new-person-card'),head=node('div','panel-head'),title=node('strong','new-person-title'),remove=node('button','btn btn-light','Retirer cette personne'),fields=node('fieldset','motif-fieldset'),feedback=node('p','new-person-feedback');remove.type='button';feedback.setAttribute('role','alert');head.append(title,remove);card.append(head,fields,feedback);$('new-person-list').append(card);buildPersonFields(fields,feedback);remove.addEventListener('click',()=>{if(!ui.busy&&confirm('Retirer cette fiche non enregistrée ?')){card.remove();renumberNewPersons();}});renumberNewPersons();}
+function collectNewPersons(){const result=[];for(const card of $('new-person-list').children){const fields=card.querySelector('.person-fields'),feedback=card.querySelector('.new-person-feedback');personConditional(fields);if(!personValidate(fields,feedback)){$('new-person-block').open=true;fields.querySelector('[aria-invalid=true]')?.focus();throw Error('Complétez la fiche '+card.querySelector('.new-person-title').textContent+' ou retirez-la.');}result.push(readPersonFields(fields));}return result;}
+function newPersonActions(payloads,existing){let id=Math.min(-1,...existing.map(a=>typeof a[2]==='number'?a[2]:0))-1;return payloads.flatMap((payload,index)=>{const personId=id--;return [['AddRecord',PERSON_TABLE,personId,{Dossier:-1,...payload,Numero_Dossier:index+1}],['AddRecord',PERSON_LOG,null,{Personne:personId,Action:'Création',Champs:Object.keys(payload).join(', ')}]];});}
+function initPersons(){buildPersonFields($('person-fields'),$('person-feedback'));$('new-person-add').addEventListener("click",addNewPerson);$('new-dossier-form').noValidate=true;$('person-form').noValidate=true;personConditional(); $('person-add').addEventListener('click',()=>openPerson());$('person-close').addEventListener('click',()=>{if(!ui.busy&&confirmDiscard(personChanged()))closePerson();});$('person-dialog').addEventListener('cancel',e=>{e.preventDefault();if(!ui.busy&&confirmDiscard(personChanged()))closePerson();});$('person-form').addEventListener('submit',savePerson);}
+
+const ORG_TABLE='SIGMA_FICHES_ORGANISATION',ORG_LOG='SIGMA_V2_ORGANISATION_HISTORIQUE_TEST';
+const orgTri=['','Oui','Non'];
+const orgChannels=['Courriel','Téléphone','Présentiel','Courrier','Formulaire','Autre (à préciser)'];
+const orgModes=['Présentiel','Téléphone','Visioconférence','Autre (à préciser)'];
+const orgInfo=['Affichage','Courriel','Sensibilisation dédiée','Réunion','Intranet','Documents/flyers'];
+const orgChoices=['','Hebdomadaire','Tous les 15 jours','Mensuelle','Deux fois par mois','Trois fois ou plus par mois'];
+const orgGroups=[
+ ['Organisation générale',[['Dispositif_Reponse','Dispositif existant',orgTri],['Conformite_Reponse','Conformité déclarée au dispositif de 2023',orgTri],['Procedure_Locale','Procédure locale','text']]],
+ ['Saisine et fonctionnement',[['Canaux_Saisine_Choix','Canaux de saisine proposés','multi',orgChannels],['Canaux_Saisine_Autre','Préciser les autres canaux','text'],['Canaux_Saisine','Complément / ancienne description des canaux','text'],['Modalites_Reception','Modalités de réception','text'],['Permanence_Telephonique','Permanence téléphonique',orgTri],['Modalites_Entretiens','Modalités d’entretien proposées','multi',orgModes],['Modalites_Entretiens_Autre','Préciser les autres modalités','text'],['Organisation_Entretiens','Organisation des entretiens','text'],['Delais_Internes','Délais internes','text'],['Suivi_Cloture','Modalités de suivi et de clôture','text'],['Reunions_Regulieres','Réunions régulières',orgTri],['Frequence_Reunions','Fréquence des réunions',orgChoices],['Reunion_Chaque_Saisine','Réunion à chaque saisine',orgTri]]],
+ ['Information et moyens',[['Campagne_Reponse','Campagne annuelle d’information réalisée',orgTri],['Canaux_Information','Canaux de communication','multi',orgInfo],['Supports_Information','Supports et actions de sensibilisation','text'],['Moyens','Moyens mobilisés','text'],['Difficultes','Difficultés et besoins','text']]]];
+// R12.12 : conserver les champs historiques sans les proposer à la saisie.
+const orgHiddenFields=new Set(['Canaux_Saisine','Modalites_Reception','Delais_Internes','Suivi_Cloture']);
+const orgAllFields=orgGroups.flatMap(g=>g[1]);
+const orgFields=orgAllFields.filter(([k])=>!orgHiddenFields.has(k));
+function orgJournalSnapshot(r){return Object.fromEntries(orgAllFields.map(([k])=>[k,r?.[k]??(orgHiddenFields.has(k)?'':null)]));}
+let orgEdit=null,orgSeq=0,orgRows=[],orgLogs=[];
+function orgCells(){return (state.cellules||[]).filter(c=>c.Archivee===false&&!ui.techOwner&&c.Composition_RC_UI_ACL===true);}
+function orgClear(){orgFeedback('');orgSeq++;orgEdit=null;orgRows=[];orgLogs=[];$('org-fields').replaceChildren();$('org-history').replaceChildren();$('org-summary').replaceChildren();$('org-form').hidden=true;$('org-copy').hidden=true;}
+function orgNavigation(){const b=document.querySelector('[data-tab="organisation"]');b.hidden=b.disabled=!orgCells().length;if(b.hidden&&ui.tab==='organisation'){orgClear();nav('accueil');}}
+function orgValue(r,k,t,opts){if(t==='multi')return [...personList(r?.[k])].sort();return String(r?.[k]??'');}
+function orgFingerprint(r){return JSON.stringify(orgAllFields.map(([k,l,t,o])=>orgValue(r,k,t,o)));}
+function orgPayload(){return Object.fromEntries(orgFields.map(([k,l,t,o])=>{const e=$('org-'+k);return [k,t==='multi'?['L',...Array.from(e.querySelectorAll('input:checked'),x=>x.value)]:e.value.trim()];}));}
+function orgConditions(){const show=(k,visible)=>{const e=$('org-'+k);e.parentElement.hidden=!visible;e.disabled=!visible;};const has=(k)=>Array.from($('org-'+k).querySelectorAll('input:checked')).some(x=>x.value==='Autre (à préciser)');show('Canaux_Saisine_Autre',has('Canaux_Saisine_Choix'));show('Modalites_Entretiens_Autre',has('Modalites_Entretiens'));const r=$('org-Reunions_Regulieres').value;show('Frequence_Reunions',r==='Oui');show('Reunion_Chaque_Saisine',r==='Non');$('org-Canaux_Information').hidden=$('org-Campagne_Reponse').value!=='Oui';for(const x of $('org-Canaux_Information').querySelectorAll('input'))x.disabled=$('org-Campagne_Reponse').value!=='Oui';}
+function orgFeedback(message,error=false,focus=false){const e=$('org-feedback');set(e,message);e.classList.toggle('error',error);e.hidden=!message;if(focus&&message){e.focus();e.scrollIntoView?.({block:'nearest'});}}
+function orgClearErrors(){for(const e of $('org-fields').querySelectorAll('[data-org-error]'))e.remove();for(const e of $('org-fields').querySelectorAll('[aria-invalid]')){e.removeAttribute('aria-invalid');e.removeAttribute('aria-describedby');}orgFeedback('');}
+function orgFieldError(k,message){const e=$('org-'+k);if(e){const group=e.closest('details');if(group)group.open=true;const target=e.tagName==='FIELDSET'?e.querySelector('input'):e;const msg=node('span','org-field-error',message);msg.id='org-error-'+k;msg.dataset.orgError='true';if(e.tagName==='FIELDSET')e.append(msg);else e.after(msg);if(target){target.setAttribute('aria-invalid','true');target.setAttribute('aria-describedby',msg.id);target.focus();target.scrollIntoView?.({block:'center'});}}throw Error(message);}
+function orgValidate(p){
+ for(const [k,l,t,o] of orgFields){if(t==='multi'&&(!personList(p[k]).every(v=>o.includes(v))||new Set(personList(p[k])).size!==personList(p[k]).length))orgFieldError(k,l+' : choix invalide.');if(Array.isArray(t)&&!t.includes(p[k])&&!(k==='Frequence_Reunions'&&p.Reunions_Regulieres===''&&p[k]==='Pas de réunion régulière'))orgFieldError(k,l+' : choix invalide.');}
+ for(const [k,other,label] of [['Canaux_Saisine_Choix','Canaux_Saisine_Autre','Veuillez préciser les autres canaux de saisine.'],['Modalites_Entretiens','Modalites_Entretiens_Autre','Veuillez préciser les autres modalités d’entretien.']]){if(personList(p[k]).includes('Autre (à préciser)')){if(!p[other])orgFieldError(other,label);}else p[other]='';}
+ if(p.Reunions_Regulieres==='Oui'){if(!orgChoices.slice(1).includes(p.Frequence_Reunions))orgFieldError('Frequence_Reunions','Veuillez renseigner la fréquence des réunions régulières.');p.Reunion_Chaque_Saisine='';}else if(p.Reunions_Regulieres==='Non'){p.Frequence_Reunions='';}else{p.Reunion_Chaque_Saisine='';}
+ if(p.Campagne_Reponse!=='Oui')p.Canaux_Information=['L'];
+ for(const [k,l,t] of orgFields)if(t==='text'&&p[k].length>4000)orgFieldError(k,l+' : 4 000 caractères maximum.');
+ return p;
+}
+function orgPopulate(r){for(const [k,l,t,o] of orgFields){const e=$('org-'+k),v=orgValue(r,k,t,o);if(t==='multi'){for(const x of e.querySelectorAll('input'))x.checked=v.includes(x.value);}else{if(e.tagName==='SELECT'&&v&&![...e.options].some(x=>x.value===v))e.add(new Option(v+' (ancienne valeur)',v));e.value=v;}}orgConditions();}
+function orgBuild(){const root=$('org-fields');root.replaceChildren();for(const [title,fields] of orgGroups){const group=node('details','org-group');group.open=true;group.append(node('summary',null,title));const inner=node('div','sigma-form');for(const [k,l,t,o] of fields){if(orgHiddenFields.has(k))continue;if(t==='multi'){const fs=node('fieldset','motif-fieldset wide');fs.id='org-'+k;fs.append(node('legend',null,l));const grid=node('div','check-grid');for(const v of o){const label=node('label','check-option'),e=node('input');e.type='checkbox';e.value=v;label.append(e,document.createTextNode(v));grid.append(label);}fs.append(grid);inner.append(fs);continue;}const label=node('label','field'+(t==='text'?' wide':''),l);const e=node(t==='text'?'textarea':'select');e.id='org-'+k;if(t==='text'){e.rows=3;e.maxLength=4000;}else for(const v of t)e.add(new Option(v||'Non renseigné',v));label.append(e);inner.append(label);}group.append(inner);root.append(group);}root.onchange=()=>{orgClearErrors();orgConditions();};root.oninput=()=>orgClearErrors();}
+function orgRenderComposition(cell,year){const root=$('org-summary');root.replaceChildren();if(!Array.isArray(state.membres)){empty(root,'Composition indisponible.');return;}const cutoff=Date.UTC(year,11,31)/1000, today=Date.now()/1000, date=Math.min(cutoff,today);const members=state.membres.filter(r=>Number(r.Cellule)===cell&&r.Nom&&r.Prenom&&r.Date_Entree&&Number(r.Date_Entree)<=date&&(!r.Date_Sortie||Number(r.Date_Sortie)>=date));root.append(node('p','hint','Composition calculée à partir du répertoire actuel — non figée, au '+C.formatDate(date)));root.append(metric('Membres actifs',String(members.length),'Selon les dates de présence'));for(const key of ['Fonction','Genre']){const counts={};for(const r of members){const v=r[key]||'Non renseigné';counts[v]=(counts[v]||0)+1;}root.append(node('p',null,key+' : '+Object.entries(counts).map(([k,n])=>k+' : '+n).join(' · ')));}}
+async function orgLoad(){orgClear();const seq=orgSeq,cell=Number($('org-cell').value),year=Number($('org-year').value);if(!orgCells().some(c=>Number(c.id)===cell)||!Number.isInteger(year)||year<1900||year>new Date().getFullYear()){set($('org-message'),'Sélectionnez une cellule habilitée et un exercice entier entre 1900 et '+new Date().getFullYear()+'.');return;}set($('org-message'),'Chargement…');try{const [f,h]=await Promise.all([grist.docApi.fetchTable(ORG_TABLE),grist.docApi.fetchTable(ORG_LOG)]);if(seq!==orgSeq||ui.tab!=='organisation')return;if(['Cellule','Exercice',...orgAllFields.map(x=>x[0])].some(k=>!Array.isArray(f[k])))throw Error('Colonnes manquantes');orgRows=C.rows(f).filter(r=>Number(r.Cellule)===cell);orgLogs=C.rows(h);const matches=orgRows.filter(r=>Number(r.Exercice)===year);if(matches.length>1)throw Error('Plusieurs fiches pour cet exercice : contacter l’administrateur.');const row=matches[0];if(row&&orgFields.some(([k,l,t,o])=>t==='multi'&&personList(row[k]).some(v=>!o.includes(v))))throw Error('Une ancienne modalité non reconnue nécessite une correction administrative.');orgEdit={cell,year,id:row?.id||null,fingerprint:orgFingerprint(row)};orgBuild();orgPopulate(row);orgEdit.uiBaseline=formSnapshot($('org-fields'));if(row&&['Dispositif_Reponse','Conformite_Reponse','Campagne_Reponse'].some(k=>!row[k]))$('org-fields').prepend(node('p','hint','Anciennes valeurs (à confirmer) : dispositif '+(row.Dispositif_Existe===true?'coché':'non coché')+' ; conformité '+(row.Conformite_2023===true?'cochée':'non cochée')+' ; campagne '+(row.Campagne_Information===true?'cochée':'non cochée')+'. Une case non cochée ne distingue pas Non de Non renseigné.'));if(row?.Frequence_Reunions&&!row.Reunions_Regulieres)$('org-fields').prepend(node('p','hint','Fréquence ancienne conservée : '+row.Frequence_Reunions+'. Renseignez Réunions régulières pour actualiser cette réponse.'));$('org-form').hidden=false;$('org-save').disabled=!quickEnabled();$('org-copy').hidden=!!row||orgRows.filter(r=>Number(r.Exercice)===year-1).length!==1;set($('org-message'),row?'Fiche enregistrée — modification possible.':'Nouvelle fiche — aucun enregistrement avant validation.');orgRenderComposition(cell,year);for(const h of orgLogs.filter(h=>Number(h.Fiche)===Number(row?.id)).sort((a,b)=>b.id-a.id))$('org-history').append(item(h.Action,traceEmail(h.Auteur_Email)+' · '+traceDate(h.Date_Action),'',null));}catch(e){if(seq===orgSeq)set($('org-message'),'Fiche indisponible : '+e.message);}}
+function renderOrganisation(){const sel=$('org-cell'),prev=sel.value;sel.replaceChildren();for(const c of orgCells())sel.add(new Option(cellLabel(c),String(c.id)));if([...sel.options].some(o=>o.value===prev))sel.value=prev;if(!$('org-year').value)$('org-year').value=new Date().getFullYear();$('org-year').max=new Date().getFullYear();if(!orgEdit||orgEdit.cell!==Number(sel.value)||orgEdit.year!==Number($('org-year').value))orgLoad();}
+async function orgSave(ev){ev.preventDefault();if(ui.busy)return;if(!orgEdit||!quickEnabled()){orgFeedback('Enregistrement indisponible : vérifiez la sélection et les autorisations.',true,true);return;}orgClearErrors();const snap=orgEdit;let payload;try{payload=orgValidate(orgPayload());}catch(e){orgFeedback(e.message,true);return;}ui.busy=true;$('org-save').disabled=true;try{const [cells,raw]=await Promise.all([grist.docApi.fetchTable('SIGMA_CELLULES'),grist.docApi.fetchTable(ORG_TABLE)]);const c=C.rows(cells).find(c=>Number(c.id)===snap.cell);if(!c||c.Archivee!==false||c.Composition_RC_UI_ACL!==true||orgEdit!==snap)throw Error('Habilitation ou sélection modifiée.');const matches=C.rows(raw).filter(r=>Number(r.Cellule)===snap.cell&&Number(r.Exercice)===snap.year);const row=matches[0];if(matches.length>1||(row?.id||null)!==snap.id||orgFingerprint(row)!==snap.fingerprint)throw Error('Fiche modifiée depuis son ouverture. Actualisez.');const before=row?orgJournalSnapshot(row):{};const after=orgJournalSnapshot({...before,...payload});if(row&&orgFingerprint(row)===orgFingerprint(after)){orgFeedback('Aucune modification.');return;}const id=snap.id||-1;await grist.docApi.applyUserActions([row?['UpdateRecord',ORG_TABLE,id,payload]:['AddRecord',ORG_TABLE,id,{Cellule:snap.cell,Exercice:snap.year,...payload}],['AddRecord',ORG_LOG,null,{Fiche:id,Action:row?'Correction':'Création',Avant_JSON:JSON.stringify(before),Apres_JSON:JSON.stringify(after)}]]);await orgLoad();orgFeedback('Fiche enregistrée.');}catch(e){orgFeedback('Enregistrement refusé par Grist ou contrôle de sécurité : '+(e?.message||String(e))+'. Vos saisies sont conservées.',true,true);}finally{ui.busy=false;$('org-save').disabled=!quickEnabled();}}
+function initOrganisation(){$('org-form').addEventListener('submit',orgSave);for(const id of ['org-cell','org-year'])$(id).addEventListener('change',()=>{if(ui.busy){if(orgEdit){$('org-cell').value=orgEdit.cell;$('org-year').value=orgEdit.year;}return;}if(orgEdit&&!confirmDiscard(orgChanged(),'Changer de fiche et abandonner les modifications non enregistrées ?')){$('org-cell').value=orgEdit.cell;$('org-year').value=orgEdit.year;return;}orgLoad();});$('org-copy').addEventListener('click',()=>{if(!orgEdit||orgEdit.id||ui.busy)return;const rows=orgRows.filter(r=>Number(r.Exercice)===orgEdit.year-1);if(rows.length===1&&confirm('Reprendre les valeurs de l’année précédente ?'+(orgChanged()?' Les saisies actuelles seront remplacées.':'')))orgPopulate(rows[0]);});}
+
+// Registre technique : création explicite par Owner uniquement. Aucun rôle attribué.
+const CENTRAL_IDENTITY_TABLE='SIGMA_V2_UTILISATEURS_TEST';
+function centralIdentityRows(data){
+ if(!data||!['id','Email','Type_Utilisateur','Actif','Identite_Valide_ACL'].every(k=>Array.isArray(data[k])&&data[k].length===data.id?.length))throw Error('Registre des identités inaccessible ou incomplet.');
+ return C.rows(data);
+}
+function renderCentralIdentities(){
+ const panel=$('central-identity-block'),list=$('central-identity-list'),save=$('central-identity-save');
+ panel.hidden=!ui.techOwner;list.replaceChildren();save.disabled=true;
+ if(!ui.techOwner){$('central-identity-form').reset();set($('central-identity-message'),'');return;}
+ const rows=state.identity;
+ if(!Array.isArray(rows)){empty(list,'Registre indisponible. Actualisez et vérifiez les ACL.');return;}
+ save.disabled=ui.busy||!quickEnabled();
+ for(const r of rows){const e=node('div','record'),info=node('span','record-main');info.append(node('strong',null,String(r.Email||'')),node('small',null,String(r.Type_Utilisateur||'')+' · '+(r.Identite_Valide_ACL===true?'Identité valide':'Identité non valide')));e.append(info);list.append(e);}
+ if(!rows.length)empty(list,'Aucune identité enregistrée.');
+}
+async function saveCentralIdentity(event){
+ event.preventDefault();if(ui.busy)return;const msg=$('central-identity-message');let started=false;
+ try{
+  if(!ui.techOwner||!ui.centralAllowed||!quickEnabled())throw Error('Inscription réservée au propriétaire technique.');
+  const email=$('central-identity-email').value.trim().toLowerCase(),type=$('central-identity-type').value;
+  if(!validEmail(email)||email==='anon@getgrist.com'||!['Professionnel','Externe'].includes(type))throw Error('Adresse ou type invalide.');
+  if(!confirm('Inscrire '+email+' dans le registre technique, sans lui attribuer de rôle ?'))return;
+  ui.busy=true;started=true;$('central-identity-save').disabled=true;
+  const before=centralIdentityRows(await grist.docApi.fetchTable(CENTRAL_IDENTITY_TABLE));
+  if(!ui.techOwner||!ui.centralAllowed)throw Error('Autorisation retirée.');
+  if(before.some(r=>String(r.Email||'').trim().toLowerCase()===email))throw Error('Adresse déjà inscrite. Aucune modification effectuée.');
+  await grist.docApi.applyUserActions([['AddRecord',CENTRAL_IDENTITY_TABLE,null,{Email:email,Type_Utilisateur:type,Actif:true}]]);
+  const after=centralIdentityRows(await grist.docApi.fetchTable(CENTRAL_IDENTITY_TABLE));
+  const matches=after.filter(r=>String(r.Email||'').trim().toLowerCase()===email);
+  if(matches.length!==1||matches[0].Type_Utilisateur!==type||matches[0].Identite_Valide_ACL!==true)throw Error('Inscription non confirmée ou doublon. Actualisez et contrôlez le registre avant de réessayer.');
+  $('central-identity-form').reset();await reload();set(msg,'Identité inscrite et valide. Aucun rôle métier ni partage Grist attribué.');
+ }catch(e){set(msg,'Inscription : '+(e?.message||e));}
+ finally{if(started)finishCentralWrite();}
+}
+// R12.6 — les contrôles dynamiques doivent être rendus après libération du verrou.
+// Un échec sans actualisation ne reconstruit pas les formulaires ni les saisies.
+let postWriteRenderPending=false;
+const postWriteTabs=new Set(['dossiers','entretiens','cr','rapports','taches','accueil','agenda']);
+function notePostWriteRender(){if(ui.busy&&ui.tab!=='administration')postWriteRenderPending=true;}
+function finishMetierWrite(){
+ ui.busy=false;
+ const pending=postWriteRenderPending;postWriteRenderPending=false;
+ if(!pending||!postWriteTabs.has(ui.tab))return;
+ // Le rendu recalcule les droits à partir des données relues, jamais par activation globale.
+ // Conserver le message de résultat seulement si le dossier est toujours accessible.
+ const warning=$('quick-entry-warning'),message=warning?.textContent,error=warning?.classList.contains('error');
+ const dossier=ui.selected;
+ try{render();if(ui.tab==='dossiers'&&dossier!==null&&dossier===ui.selected&&selectedDossier()&&message&&(/enregistré|créé|refusé|ALERTE/i.test(message)||error)){set(warning,message);warning.classList.toggle('error',!!error);}}
+ catch(e){status('Données actualisées, affichage incomplet. Actualisez avant toute nouvelle écriture. '+String(e?.message||e),true);}
+}
+// R12.5 : après reload() sous verrou, réévaluer tous les panneaux centraux.
+function finishCentralWrite(){
+ if(ui.tab!=='administration'){finishMetierWrite();return;}
+ ui.busy=false;postWriteRenderPending=false;
+ const rcMessage=$('central-rc-message'),feedback=rcMessage.textContent;
+ renderCentralAdmins();renderCentralIdentities();renderCentralEntites();renderCentralCellules();renderCentralHabilitations();
+ if(ui.centralAllowed&&feedback) set(rcMessage,feedback);
+ syncCentralSections();
+}
+// R12.4 : navigation locale de l’administration, sans modification des droits.
+// R12.19 : masquage de présentation réversible ; les modèles restent utilisés pour les courriels.
+const CENTRAL_MAIL_TEMPLATES_VISIBLE=false;
+let centralSection=null;
+function syncCentralSections(){
+ const allowed=ui.centralAllowed===true, owner=allowed&&ui.techOwner===true;
+ const available=allowed?['entites','cellules','rc',...(CENTRAL_MAIL_TEMPLATES_VISIBLE?['courriels']:[]),...(owner?['admins']:[])]:[];
+ const settings=$('central-settings');if(settings)settings.hidden=!allowed||!CENTRAL_MAIL_TEMPLATES_VISIBLE;
+ if(!available.includes(centralSection))centralSection=owner&&centralSection===null?'admins':'entites';
+ $('central-technical').hidden=!owner;
+ for(const b of document.querySelectorAll('[data-central-choice]')){
+  const key=b.dataset.centralChoice,visible=available.includes(key);
+  b.hidden=!visible;b.disabled=!visible;b.setAttribute('aria-pressed',String(visible&&key===centralSection));
+ }
+ for(const view of document.querySelectorAll('[data-central-view]'))view.hidden=!available.includes(view.dataset.centralView)||view.dataset.centralView!==centralSection;
+ const label=$('central-profile-label');label.hidden=!allowed;set(label,owner?'Owner technique':'Administration centrale métier');
+ const title=$('central-purpose-title'),hint=$('central-purpose-hint');if(title)set(title,owner?'Administration technique du dispositif':'Organiser les dispositifs d’écoute');if(hint)set(hint,owner?'Habilitez directement les administrateurs métier ; leur identité est inscrite automatiquement. Les autres fonctions centrales sont conservées pour la maintenance technique, pas pour le traitement des signalements.':'Créez les structures de rattachement, les cellules, puis désignez leurs responsables. Sélectionnez une rubrique pour gérer ses informations.');
+}
+function initCentralSections(){
+ for(const b of document.querySelectorAll('[data-central-choice]'))b.addEventListener('click',()=>{
+  if(ui.busy||!ui.centralAllowed||b.hidden||b.disabled||(b.dataset.centralChoice==='admins'&&!ui.techOwner))return;
+  centralSection=b.dataset.centralChoice;syncCentralSections();
+ });
+}
+let archivesController=null;
+function renderArchiveCentral(){if(!ui.centralAllowed)return;if(ui.tab==='stats-param'){const old=$('central-stats-param'),root=old.cloneNode(false);old.replaceWith(root);window.SigmaPilotageParam.mount(root,{api:grist.docApi,rows:C.rows,allowed:()=>ui.centralAllowed&&!ui.busy&&ui.tab==='stats-param',reload});}if(ui.tab==='archives-central'){const old=$('central-archives'),root=old.cloneNode(false);old.replaceWith(root);archivesController=window.SigmaArchives.mount(root,{api:grist.docApi,rows:C.rows,allowed:()=>ui.centralAllowed&&!ui.busy&&ui.tab==='archives-central'&&root.isConnected});archivesController.load();}if(ui.tab==='pilotage-national')window.SigmaPilotage.dashboard($('central-pilotage'),state.cellules,true);}
+function render(){if(roleNavigation()[ui.tab]!==true)return;if(ui.tab==='gestion-at'){window.SigmaATGestion?.mount($('at-gestion-root'),{api:grist.docApi,cells:managedRcCells(),actor:shareIdentity(),allowed:()=>ui.tab==='gestion-at'&&roleNavigation()['gestion-at']===true&&!!shareIdentity()&&quickEnabled()&&!ui.busy,changed:reload});return;}if(ui.tab==='documents-dossiers'||ui.tab==='documents-admin'){const admin=ui.tab==='documents-admin';window.SigmaPJAccess?.mount($(admin?'pj-admin-entry':'pj-dossier-entry'),{api:grist.docApi,mode:admin?'admin':'dossier',role:admin?(ui.techOwner?'owner':ui.centralAllowed?'an':'rcAdmin'):managedRcCells().length?'rc':'ec'});return;}if(ui.tab==='conventions'){const old=$('conventions-root'),root=old.cloneNode(false);old.replaceWith(root);conventionsController=window.SigmaConventions.mount(root,{api:grist.docApi,rows:C.rows,readOnly:ui.centralAllowed,allowed:()=>ui.tab==='conventions'&&roleNavigation().conventions===true,enabled:quickEnabled,changed:async()=>{state.cellules=C.rows(await grist.docApi.fetchTable(METIER_TABLES.cellules));}});}updateRcReviewNav();updateReportCorrectionNav();if(ui.tab==='validation-rc')renderRcReview();if(ui.tab==='correction-rapport')renderReportCorrection();if(ui.tab==='organisation')renderOrganisation();if(ui.tab==='composition')renderComposition();if(ui.tab==='accueil')renderHome();if(ui.tab==='taches')renderTaskPage();if(ui.tab==='rc'){renderRC();renderRCAffectations();}if(ui.tab==='administration'){renderCentralAdmins();renderCentralIdentities();renderCentralEntites();renderCentralCellules();renderCentralHabilitations();renderCentralMailTemplates();syncCentralSections();}if(['archives-central','pilotage-national','stats-param'].includes(ui.tab))renderArchiveCentral();if(ui.tab==='pilotage')window.SigmaPilotage.dashboard($('rc-pilotage'),managedRcCells(),false);if(ui.tab==='gestion-ec')renderRCHabilitations();if(ui.tab==='dossiers')renderDossiers();if(ui.tab==='entretiens')renderEntretiens();if(ui.tab==='rapports')renderRapports();if(ui.tab==='cr')renderCR();if(ui.tab==='nouveau')renderNewDossier();if(ui.tab==='agenda')renderAgenda();}
+function filters(){const select=$('status-filter'),prior=select.value;select.replaceChildren(new Option('Toutes les étapes',''));for(const s of [...new Set((state.dossiers||[]).map(d=>dossierProgress(d)))].sort())select.add(new Option(s,s));select.value=[...select.options].some(x=>x.value===prior)?prior:'';}
+async function reload(){conventionsController?.clear();orgClear();clearPersons();const keys=Object.keys(C.TABLES);$('reload').disabled=true;status('Actualisation des données autorisées…');try{const results=await Promise.allSettled([...keys.map(k=>grist.docApi.fetchTable(C.TABLES[k])),grist.docApi.fetchTable('SIGMA_V2_RC_SYNTHESE_TEST'),grist.docApi.fetchTable(RC_TABLES.cibles),grist.docApi.fetchTable(RC_TABLES.demandes),...Object.values(METIER_TABLES).map(t=>grist.docApi.fetchTable(t)),grist.docApi.fetchTable(DOSSIER_PARTAGES_TABLE),grist.docApi.fetchTable(CENTRAL_ACCESS_TABLE),grist.docApi.fetchTable(CENTRAL_ADMINS_TABLE)]);for(let i=0;i<keys.length;i++){try{state[keys[i]]=results[i].status==='fulfilled'?C.rows(results[i].value):null;}catch{state[keys[i]]=null;}}try{state.rc=results[keys.length].status==='fulfilled'?C.rows(results[keys.length].value):null;}catch{state.rc=null;}for(const [index,key] of [[keys.length+1,'rcCibles'],[keys.length+2,'rcDemandes']]){try{state[key]=results[index].status==='fulfilled'?C.rows(results[index].value):null;}catch{state[key]=null;}}for(const [i,key] of Object.keys(METIER_TABLES).entries()){try{state[key]=results[keys.length+3+i].status==='fulfilled'?C.rows(results[keys.length+3+i].value):null;}catch{state[key]=null;}}// Refus, table absente ou témoin absent => menu central invisible (fail closed).
+ try{state.identity=window.SigmaRapportGrist.rows(await grist.docApi.fetchTable(window.SigmaRapportGrist.T.identity),window.SigmaRapportGrist.fields.identity);}catch{state.identity=null;}
+ const exchanges=await Promise.allSettled(['SIGMA_V2_CONSULTATIONS_TEST','SIGMA_V2_DECISIONS_CR_TEST','SIGMA_V2_PERSONNES_TEST','SIGMA_V2_CR_PARTAGES_TEST','SIGMA_V2_CR_PARTAGES_REVOCATIONS_TEST','SIGMA_V2_CR_RENOUVELLEMENTS_TEST'].map(t=>grist.docApi.fetchTable(t)));for(const [i,k] of ['crPublications','crDecisions','crPersons','crPreps','crRevocations','crRenewals'].entries()){try{state[k]=exchanges[i].status==='fulfilled'?C.rows(exchanges[i].value):null;}catch{state[k]=null;}}
+ await readATProgress();
+ const shareResult=results[results.length-3];try{state.dossierPartages=shareResult.status==='fulfilled'?C.rows(shareResult.value):null;}catch{state.dossierPartages=null;}
+ const accessResult=results[results.length-2],adminsResult=results[results.length-1];
+ ui.techOwner=false;
+ if(accessResult.status==='fulfilled'){
+   try{ui.techOwner=C.rows(accessResult.value).some(r=>r.Autorisation==='ADMIN_CENTRAL');}catch{ui.techOwner=false;}
+ }
+ try{state.adminsCentraux=adminsResult.status==='fulfilled'?C.rows(adminsResult.value):null;}catch{state.adminsCentraux=null;}
+ // Un administrateur métier ne doit voir que sa propre ligne active, imposée par les ACL.
+ // En cas de refus, d'absence de ligne ou de table, l'interface reste fermée.
+ ui.centralAllowed=ui.techOwner||(Array.isArray(state.adminsCentraux)&&state.adminsCentraux.some(r=>r.Role==='AN'&&r.Actif===true&&Boolean(r.Email)));
+ if(!ui.techOwner)renderCentralIdentities();
+
+ closeComposition();closeFact(true);closeInitial(true);closeEntretien(true);closeDocument();ui.report=null;set($('rapport-texte'),'');for(const id of ['cr-list','entretien-list','rapports-list','dossier-cr','dossier-rapports','dossier-entretiens','dossier-faits'])$(id).replaceChildren();$('rapport-detail').hidden=true;if(ui.selected!==null&&!(state.dossiers||[]).some(d=>Number(d.id)===Number(ui.selected))){clearDrafts();resetRdv();ui.selected=null;$('dossier-detail').hidden=true;for(const id of ['dossier-meta','dossier-entretiens','dossier-cr','dossier-rapports','dossier-faits','dossier-corrections','dossier-rdv-list','dossier-rdv-history','dossier-title'])$(id).replaceChildren();}else if(ui.selected!==null){const selected=(state.dossiers||[]).find(d=>Number(d.id)===Number(ui.selected));if(!activityWritable(selected)){clearDrafts();resetRdv();}const eid=Number($('quick-cr-entretien').value);if(eid&&!(state.entretiens||[]).some(e=>Number(e.id)===eid&&Number(e.Dossier)===Number(ui.selected))){$('quick-cr').reset();}}refreshCentralNavigation();refreshCompositionNavigation();orgNavigation();refreshRoleNavigation();filters();refreshSearchOptions();render();notePostWriteRender();const failed=keys.filter(k=>state[k]===null);status(failed.length?'Accès indisponible ou refusé sur : '+failed.map(k=>C.TABLES[k]).join(', ')+'. Aucune élévation de droits.':'Données actualisées selon vos habilitations.',false);}catch(err){status('Actualisation impossible : '+(err?.message||err),true);}finally{$('reload').disabled=false;}}
+async function copyDossierIdentifier(){const d=selectedDossier();if(!d)return;const code=dossierLabel(d.id);try{if(!navigator.clipboard?.writeText)throw Error('Clipboard indisponible');await navigator.clipboard.writeText(code);status('Identifiant copié : '+code,false);}catch{window.prompt('Copiez cet identifiant (Ctrl+C) :',code);}}
+function init(){orientationsUI=window.SigmaOrientationsUI?.create({active:()=>ui.tab==='dossiers'&&ui.detailTab==='orientations',dossier:selectedDossier,dossierTable:C.TABLES.dossiers,email:shareIdentity,enabled:quickEnabled,owner:()=>ui.techOwner,busy:()=>ui.busy,setBusy:v=>{ui.busy=v;},api:()=>grist.docApi,rows:C.rows});initCentralSections();$('central-identity-form').addEventListener('submit',saveCentralIdentity);initTaskPage();initEditors();initDossierSearch();$('dossier-copy-id')?.addEventListener('click',copyDossierIdentifier);centralOptions('central-entite-type',ENT_TYPES);centralOptions('central-entite-ministere',ENT_MIN);$('central-entite-form').addEventListener('submit',saveCentralEntite);$('central-entite-cancel').addEventListener('click',resetCentralEntite);initOrganisation();initPersons();initComposition();$('fact-add').addEventListener('click',()=>openFact());$('fact-category').addEventListener('change',factToggleCriteria);$('fact-form').addEventListener('input',()=>{if(factEdit)factEdit.dirty=true;});$('fact-form').addEventListener('submit',saveFact);$('fact-close').addEventListener('click',()=>closeFact());$('fact-dialog').addEventListener('cancel',ev=>{ev.preventDefault();closeFact();});$('initial-open').addEventListener('click',openInitial);$('dossier-start')?.addEventListener('click',startDossier);$('dossier-lift-shortcut')?.addEventListener('click',()=>{const d=selectedDossier();if(!ui.busy&&manageDossier(d)&&window.SigmaParcoursMetier?.canLift(d,shareIdentity())&&showDossier(d.id,'partages'))$('dossier-signatures')?.scrollIntoView?.({behavior:'smooth',block:'center'});});$('initial-form').addEventListener('submit',saveInitial);$('initial-form').addEventListener('input',()=>{if(initialEdit)initialEdit.dirty=true;});$('initial-close').addEventListener('click',()=>closeInitial());$('initial-dialog').addEventListener('cancel',ev=>{ev.preventDefault();closeInitial();});$('dossier-share-form').addEventListener('submit',saveDossierPartage);$('entretien-edit-form').addEventListener('submit',saveEntretienEdit);$('entretien-edit-form').addEventListener('input',()=>{if(entretienEdit)entretienEdit.dirty=true;});$('entretien-close').addEventListener('click',()=>closeEntretien());$('entretien-abandon').addEventListener('click',()=>closeEntretien(true));$('entretien-dialog').addEventListener('cancel',ev=>{ev.preventDefault();closeEntretien();});refreshCentralNavigation();syncNavGroups();if(!C||!E){status('Modules de calcul métier manquants. Vérifier leur chargement.',true);return;}for(const btn of document.querySelectorAll('[data-tab]'))btn.addEventListener('click',()=>{if(btn.dataset.tab===ui.tab||(!openedEditors.size&&!hasDraft())||abandonEditors())nav(btn.dataset.tab);});for(const btn of document.querySelectorAll('[data-goto]'))btn.addEventListener('click',()=>{if(btn.dataset.goto===ui.tab||(!openedEditors.size&&!hasDraft())||abandonEditors())nav(btn.dataset.goto);});$('dossier-scope').addEventListener('change',()=>{if(hasDraft()&&!confirm('Abandonner la saisie en cours ?')){if(selectedDossier())$('dossier-scope').value=ownDossier(selectedDossier())?'mine':'received';return;}clearDrafts();resetRdv();ui.selected=null;renderDossiers();});$('rdv-new-from-dossier').addEventListener('click',()=>{if(!activityWritable(selectedDossier()))return;if(dirtyEditors.has('rdv-form')&&!confirm('Abandonner la saisie du rendez-vous ?'))return;resetRdv();renderAgenda();openEditor('rdv-form');});$('rdv-dossier').addEventListener('change',renderAgenda);$('search').addEventListener('input',renderDossiers);$('status-filter').addEventListener('change',renderDossiers);$('close-detail').addEventListener('click',()=>{if(ui.busy||(hasDraft()&&!confirm('Abandonner les saisies non enregistrées ?')))return;clearDrafts();resetRdv();ui.selected=null;renderDetail();});$('reload').addEventListener('click',()=>{if(ui.busy)return;if(conventionsController?.busy()||!confirmDiscard(orgChanged()||compositionChanged()||conventionsController?.dirty(),'Actualiser et abandonner les modifications non enregistrées ?'))return;if(openedEditors.size&&!abandonEditors())return;closeComposition();reload();});for(const b of document.querySelectorAll('[data-detail-tab]'))b.addEventListener('click',()=>{if(normalizeDetailTab(b.dataset.detailTab)===ui.detailTab||(!openedEditors.size&&!hasDraft())||abandonEditors()){selectDetail(b.dataset.detailTab);syncEditors();if(b.closest('#dossier-quick-actions')){const id=({entretiens:'quick-entretien',cr:'quick-cr',rapports:'quick-report'})[b.dataset.detailTab];if(id){if(openedEditors.size&&!openedEditors.has(id)&&!abandonEditors())return;openEditor(id);}}}});for(const kind of ['entretiens','cr','rapports']){$('entry-'+kind).addEventListener('change',()=>fillEntry(kind));document.querySelector('[data-entry="'+kind+'"]').addEventListener('click',()=>{if(showDossier($('entry-'+kind).value,kind))openEditor({'entretiens':'quick-entretien',cr:'quick-cr',rapports:'quick-report'}[kind]);});}$('document-close').addEventListener('click',closeDocument);$('document-dialog').addEventListener('cancel',ev=>{ev.preventDefault();closeDocument();});$('document-copy-version').addEventListener('click',()=>copyDocumentVersion());$('document-confirm-copy').addEventListener('click',()=>copyDocumentVersion(true));$('quick-report').addEventListener('submit',saveQuickReport);$('quick-cr-entretien').addEventListener('change',()=>{if($('quick-cr-texte').value && !confirm('Abandonner le texte saisi pour cet entretien ?')){$('quick-cr-entretien').value=ui.previousEntretien||'';}else{ui.crCopy=null;correctionContext(null);$('quick-cr-texte').value='';}ui.previousEntretien=$('quick-cr-entretien').value;quickVersionHint();updateQuickControls();});$('rc-affectation-form').addEventListener('submit',submitRCAffectation);$('rc-habilitation-form').addEventListener('submit',saveRCHabilitation);$('central-rc-form').addEventListener('submit',saveCentralHabilitation);$('central-cellule-form').addEventListener('submit',saveCentralCellule);$('central-admin-form').addEventListener('submit',saveCentralAdmin);$('central-admin-cancel').addEventListener('click',resetCentralAdminEditor);$('central-cellule-cancel').addEventListener('click',resetCentralCelluleEditor);$('quick-entretien').addEventListener('submit',saveQuickEntretien);$('quick-cr').addEventListener('submit',saveQuickCR);$('new-dossier-form').addEventListener('submit',saveNewDossier);$('rdv-form').addEventListener('submit',saveRdv);$('rdv-reset').addEventListener('click',()=>{if(ui.busy||(dirtyEditors.has('rdv-form')&&!confirm('Abandonner cette saisie ?')))return;resetRdv();renderAgenda();});$('agenda-mode').addEventListener('change',renderAgenda);$('agenda-date').addEventListener('change',renderAgenda);$('agenda-prev').addEventListener('click',()=>shiftAgenda(-1));$('agenda-next').addEventListener('click',()=>shiftAgenda(1));$('agenda-today').addEventListener('click',()=>{$('agenda-date').value=localDate(new Date());renderAgenda();});$('transfer-form').addEventListener('submit',saveTransfer);if(typeof grist==='undefined'){status('Widget à ouvrir dans Grist. Aucune donnée distante chargée.',true);render();return;}grist.ready({requiredAccess:'full'});$('agenda-date').value=localDate(new Date());reload();}
+window.addEventListener('DOMContentLoaded',init);
+})();
