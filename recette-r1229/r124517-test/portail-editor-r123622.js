@@ -1,0 +1,81 @@
+/* SIGMA R12.36.2.2 TEST — le porteur du lien ne reçoit que la projection filtrée par les ACL. */
+(function(root){'use strict';
+const TABLE='SIGMA_V2_PORTAIL_NATIF_TEST';
+const validId=n=>Number.isSafeInteger(n)&&n>0;
+function choose(records){if(!Array.isArray(records)||records.length!==1)return null;const r=records[0];if(!r||!validId(r.id)||r.Acces_Valide_ACL!==true||!['declarant','at'].includes(r.Profil)||typeof r.Reference!=='string'||!r.Reference||!validId(r.Version_Document)||typeof r.Texte!=='string'||!r.Texte.trim()||r.Texte.length>300000||typeof r.Reponse_JSON!=='string'||typeof r.Reponse_Valide_ACL!=='boolean'||Boolean(r.Reponse_JSON)!==r.Reponse_Valide_ACL)return null;return {id:r.id,role:r.Profil,ref:r.Reference,version:r.Version_Document,title:typeof r.Titre==='string'?r.Titre:'',text:r.Texte,date:r.Date_Expiration,response:r.Reponse_JSON};}
+function rows(raw){if(!raw||!Array.isArray(raw.id)||new Set(raw.id).size!==raw.id.length||raw.id.some(i=>!validId(i)))throw Error('Accès indisponible.');return raw.id.map((id,i)=>Object.fromEntries([['id',id],...Object.entries(raw).filter(([k,v])=>k!=='id'&&Array.isArray(v)&&v.length===raw.id.length).map(([k,v])=>[k,v[i]])]));}
+function date(v){
+ if(Array.isArray(v)&&['d','D'].includes(v[0]))v=v[1];
+ if(typeof v==='number'&&Number.isFinite(v)&&v>0)v=new Date(v*1000);
+ if(typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)){const d=new Date(v+'T00:00:00Z');if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,10)!==v)return '';v=d;}
+ return v instanceof Date&&Number.isFinite(v.getTime())?v.toLocaleDateString('fr-FR',{timeZone:'UTC'}):'';
+}
+function declaration(action,obs){if(!['Avis favorable','Demande de correction'].includes(action)||typeof obs!=='string'||obs.length>2000||obs.includes('\0')||action==='Demande de correction'&&!obs.trim())throw Error('Précisez la demande de correction (2 000 caractères maximum).');return {Action:action,Observations:obs.trim()};}
+function atResponse(input,M=root.SigmaCircuitRapport){if(!M)throw Error('Formulaire indisponible');const p=M.suiviPayload(input);return {Mesures:JSON.parse(p.Mesures_JSON),Precision_Autre:p.Precision_Autre,Information_Victime:p.Information_Victime,Precision_Information:p.Precision_Information,Observations:p.Observations};}
+function same(a,b){return !!a&&!!b&&a.id===b.id&&a.role===b.role&&a.ref===b.ref&&a.version===b.version&&a.text===b.text;}
+function serialized(payload){const data=JSON.stringify(payload);if(new TextEncoder().encode(data).length>24000)throw Error('Réponse trop longue. Réduisez les observations avant le dépôt (24 000 octets maximum).');return data;}
+async function submit(api,prior,payload){const fresh=choose(rows(await api.fetchTable(TABLE)));if(!same(fresh,prior)||fresh.response||prior.response)throw Error('Accès ou version modifié(e). Actualisez le portail.');const data=serialized(payload);await api.applyUserActions([['UpdateRecord',TABLE,fresh.id,{Reponse_JSON:data}]]);const after=choose(rows(await api.fetchTable(TABLE)));if(!same(after,prior)||after.response!==data)throw Error('Dépôt non confirmé. Actualisez le portail avant de réessayer.');return after;}
+function summary(raw){const r=JSON.parse(raw);if(r.Action)return r.Action+(r.Observations?' — '+r.Observations:'');return [...r.Mesures.map(m=>`${m.Type} · ${m.Etat} · ${m.Date}${m.Observations?' — '+m.Observations:''}`),r.Precision_Autre?'Autre : '+r.Precision_Autre:'','Information du personnel victime : '+(r.Information_Victime||'Non renseignée')+(r.Precision_Information?' — '+r.Precision_Information:''),r.Observations?'Observations générales : '+r.Observations:''].filter(Boolean).join('\n');}
+if(typeof module==='object'&&module.exports){module.exports={choose,rows,date,declaration,atResponse,same,submit,summary,serialized};return;}
+const $=id=>document.getElementById(id),el=(tag,txt,cls)=>{const e=document.createElement(tag);if(txt!==undefined)e.textContent=txt;if(cls)e.className=cls;return e;};let current=null,attempt=null,tab='report';
+function setTab(v){tab=v;$('content').hidden=v!=='report';$('reply').hidden=v!=='reply';$('tab-report').setAttribute('aria-pressed',String(v==='report'));$('tab-reply').setAttribute('aria-pressed',String(v==='reply'));}
+function clear(){const review=$('reply').querySelector('dialog');if(review?.open)review.close();attempt=null;current=null;$('content').replaceChildren();$('reply').replaceChildren();for(const id of ['role','title','meta','feedback'])$(id).textContent='';$('document').hidden=true;$('message').hidden=false;setTab('report');}
+function denied(){clear();$('message').querySelector('h2').textContent='Aucun document accessible';$('message').querySelector('p').textContent='Le lien est absent, non valide, expiré ou révoqué. Contactez votre interlocuteur SIGMA. Utilisez une fenêtre privée, sans compte Grist, pour une invitation externe.';}
+function field(label,control){const l=el('label',label);l.append(control);return l;}
+function showAttempt(){
+ if(!attempt)return;
+ const feedback=$('feedback');
+ if(attempt.status==='pending')feedback.textContent='Vérification et dépôt…';
+ else if(attempt.status==='confirmed')feedback.textContent='Votre dépôt est confirmé dans Grist, en attente de vérification.';
+ else feedback.textContent='Dépôt non confirmé ou accès retiré. Actualisez le portail avant de réessayer.';
+ $('reply').querySelectorAll('button,input,textarea,select').forEach(control=>control.disabled=true);
+}
+async function save(payload){
+ if(attempt||!current||current.response)return;
+ const prior=current;
+ const pending={status:'pending'};
+ attempt=pending;
+ showAttempt();
+ try{
+  const after=await submit(root.grist.docApi,prior,payload);
+  if(attempt!==pending||!same(current,prior))return;
+  pending.status='confirmed';
+  render(after,true);
+  setTab('reply');
+ }catch{
+  if(attempt!==pending||!same(current,prior))return;
+  pending.status='uncertain';
+  showAttempt();
+ }
+}
+function review(payload){
+ if(attempt||!current||current.response||$('reply').querySelector('dialog'))return;
+ const data=serialized(payload),prior=current,host=$('reply'),dialog=el('dialog',undefined,'portal-review');
+ const title=el('h3','Relire votre réponse');title.id='review-title';dialog.setAttribute('aria-labelledby',title.id);
+ const content=el('pre',summary(data)),actions=el('div',undefined,'review-actions');
+ const back=el('button','Modifier ma réponse','review-back'),send=el('button','Confirmer le dépôt','portal-submit');back.type=send.type='button';
+ const opener=document.activeElement;
+ dialog.append(title,el('p',prior.ref+' · Version '+prior.version,'meta'),el('p','Vérifiez votre réponse. Après confirmation, elle ne pourra plus être modifiée depuis ce lien. Ce dépôt ne constitue pas une signature.','reply-note'),content,actions);actions.append(back,send);
+ function dismiss(){if(dialog.open)dialog.close();dialog.remove();if(opener?.isConnected)opener.focus();}
+ back.addEventListener('click',dismiss);dialog.addEventListener('cancel',e=>{e.preventDefault();dismiss();});
+ send.addEventListener('click',()=>{if(!dialog.isConnected||!same(current,prior)||current.response||attempt)return;dismiss();save(payload);});
+ host.append(dialog);try{dialog.showModal();back.focus();$('feedback').textContent='';}catch{dialog.remove();throw Error('La relecture ne peut pas être ouverte. Aucun dépôt effectué.');}
+}
+function makeReply(r){const host=$('reply');host.replaceChildren();if(r.response){const box=el('div',undefined,'received');box.append(el('h3','Réponse déposée'),el('p','Une réponse est enregistrée pour cette invitation, en attente de vérification par la cellule. Elle ne modifie pas automatiquement le circuit métier.'),el('pre',summary(r.response)));host.append(box);return;}
+ if(r.role==='declarant'){const form=el('form');form.append(el('h3','Donner un avis sur le compte rendu'),el('p','Cet avis est transmis à la cellule. Il ne constitue pas une validation signée.','reply-note'));const select=el('select');select.required=true;select.append(new Option('— Choisir —',''),new Option('Avis favorable','Avis favorable'),new Option('Demande de correction','Demande de correction'));const obs=el('textarea');obs.maxLength=2000;obs.rows=5;select.addEventListener('change',()=>obs.required=select.value==='Demande de correction');const b=el('button','Relire ma réponse','portal-submit');b.type='submit';form.append(field('Votre avis *',select),field('Observations (obligatoires pour une correction)',obs),b);form.addEventListener('submit',e=>{e.preventDefault();try{review(declaration(select.value,obs.value));}catch(err){$('feedback').textContent=err.message;}});host.append(form);}
+ else{const form=el('form');host.append(el('h3','Proposer les suites données au signalement'),el('p','Déposez un instantané des mesures, à vérifier par le RC. Pour un nouveau suivi, demandez une nouvelle invitation.','reply-note'),form);if(!root.SigmaATSuiviForm||!root.SigmaCircuitRapport)throw Error('Formulaire indisponible');root.SigmaATSuiviForm.mount(form,null,{label:'Relire les suites avant dépôt',onSave:x=>review(atResponse(x))});}}
+function renderMetadata(r){$('title').textContent=r.title||(r.role==='at'?'Rapport transmis':'Compte rendu transmis');$('meta').textContent=r.ref+' · Version '+r.version+(date(r.date)?' · Accessible jusqu’au '+date(r.date):'');}
+function render(r,force=false){if(!r){denied();return;}
+ // Une mise à jour des seules métadonnées ne doit pas reconstruire le formulaire.
+ // Le brouillon reste uniquement dans le DOM de ce document, jamais dans un stockage local.
+ if(!force&&same(current,r)&&current.response===r.response){current=r;renderMetadata(r);return;}
+ const priorTab=tab,keep=same(current,r);
+ const previousAttempt=keep?attempt:null;
+ clear();
+ current=r;
+ // A live record update may arrive before the write acknowledgement.
+ // Preserve only the attempt for the same invitation and document version.
+ attempt=previousAttempt;try{$('role').textContent=r.role==='at'?'Espace autorité chargée du traitement':'Espace déclarant';renderMetadata(r);if(root.SigmaRedaction?.render)root.SigmaRedaction.render($('content'),r.text);else $('content').textContent=r.text;makeReply(r);$('message').hidden=true;$('document').hidden=false;setTab(keep?priorTab:'report');showAttempt();}catch{denied();}}
+$('tab-report').addEventListener('click',()=>setTab('report'));$('tab-reply').addEventListener('click',()=>setTab('reply'));
+try{if(!root.grist)throw Error();root.grist.ready({requiredAccess:'full'});root.grist.onRecords(rs=>render(choose(rs)));}catch{denied();}
+})(typeof window==='undefined'?globalThis:window);

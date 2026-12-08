@@ -1,0 +1,13 @@
+/* SIGMA R12.41.1 TEST — impression locale de la projection courante. */
+.sigma-portal-print{font:inherit;font-size:14px;white-space:normal;border:1px solid #b6cadd;border-radius:8px;background:#edf3f9;color:#142b43;padding:9px 13px;margin:12px 0 0;cursor:pointer}
+#sigma-print-area{display:none}
+@page{size:A4 portrait;margin:18mm}
+@media print{
+ html,body{background:white!important;color:#172b40!important;margin:0!important;padding:0!important}
+ body.sigma-printing>*{display:none!important}
+ body.sigma-printing>#sigma-print-area{display:block!important;font:11pt/1.5 Arial,sans-serif;overflow-wrap:anywhere;white-space:pre-wrap}
+ #sigma-print-area .sigma-print-heading{border-bottom:1px solid #aab8c6;padding-bottom:5mm;margin-bottom:6mm;break-after:avoid}
+ #sigma-print-area h1{font-size:17pt}#sigma-print-area h2,#sigma-print-area h3,#sigma-print-area h4{break-after:avoid}
+ #sigma-print-area table{width:100%;border-collapse:collapse;table-layout:fixed}#sigma-print-area td,#sigma-print-area th{border:1px solid #aab8c6;padding:4pt;overflow-wrap:anywhere}#sigma-print-area tr{break-inside:avoid}#sigma-print-area pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
+ #sigma-print-area .sigma-at-summary-measure{break-inside:avoid}
+}
