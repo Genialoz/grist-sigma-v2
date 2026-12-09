@@ -1,0 +1,16 @@
+/* SIGMA R12.26 — styles circonscrits au module conventions. */
+#tab-conventions .conv-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px;margin:18px 0}
+#tab-conventions .conv-box,#tab-conventions .conv-editor{border:1px solid #d6e0e9;border-radius:10px;padding:18px;margin:14px 0;background:#fff}
+#tab-conventions .conv-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0}
+#tab-conventions .conv-actions h3,#tab-conventions .conv-actions h4{margin:0;flex:1}
+#tab-conventions .conv-actions select{width:auto;min-width:140px}
+#tab-conventions .conv-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:14px 0}
+#tab-conventions .conv-grid .field{display:flex;flex-direction:column;gap:5px;min-width:0}
+#tab-conventions .conv-check{display:flex;align-items:center;gap:10px;align-self:end;min-height:42px}
+#tab-conventions .conv-check input{width:18px;height:18px;min-width:18px;margin:0;accent-color:#21699c}
+#tab-conventions .conv-version{border-top:1px solid #d6e0e9;padding:12px 0;margin-top:8px;overflow-wrap:anywhere}
+#tab-conventions dl{display:grid;grid-template-columns:minmax(120px,1fr) 2fr;gap:6px 12px;margin:12px 0}
+#tab-conventions dt{font-weight:600}#tab-conventions dd{margin:0;white-space:pre-wrap}
+#tab-conventions .conv-warning,#tab-conventions .conv-feedback:not(:empty){padding:10px 12px;background:#eef4f9;border-radius:6px;overflow-wrap:anywhere}
+@media(max-width:650px){#tab-conventions .conv-grid{grid-template-columns:1fr}#tab-conventions dl{grid-template-columns:1fr}#tab-conventions dd{margin-bottom:8px}}
+#tab-conventions .conv-actions select{min-height:42px;border:1px solid #c5d5e5;border-radius:8px;padding:8px 12px;color:#18344c;background:#fff;font:inherit}
