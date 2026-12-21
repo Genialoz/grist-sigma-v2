@@ -1,0 +1,12 @@
+/* SIGMA .91 : navigation et avis, compatible avec le correctif de thème .84. */
+.sigma-opinion-badge{display:inline-flex;align-items:center;width:max-content;max-width:100%;margin-inline-start:.35rem;padding:.15rem .5rem;border-radius:999px;background:#fff0d6;color:#74460a;border:1px solid #e8c27d;font-weight:700;font-size:.78rem;line-height:1.35;white-space:normal}
+.sigma-opinion-badge[hidden],#home-expert-opinions[hidden]{display:none!important}
+.sigma-opinion-list{display:grid;gap:.8rem;margin-top:.7rem}
+.sigma-opinion-card{border:1px solid #d6e0e9;border-radius:10px;padding:1rem;background:#fff;color:#172d40;min-width:0}
+.sigma-opinion-card.is-unread{border-left:4px solid #b7791f}
+.sigma-opinion-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:.6rem}
+.sigma-opinion-head h4{margin:0;color:#173b5b}
+.sigma-opinion-body{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;margin:.7rem 0 0;padding-top:.7rem;border-top:1px solid #e4ebf1}
+.sigma-opinion-actions{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+.sigma-opinion-summary{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.75rem}
+.sigma-opinion-home-row{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:.6rem;border-top:1px solid #e4ebf1;padding:.55rem 0}
