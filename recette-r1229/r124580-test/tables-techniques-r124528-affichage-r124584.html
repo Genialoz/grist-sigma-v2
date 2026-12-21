@@ -1,0 +1,24 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'"><title>SIGMA — Tables techniques R12.45.28 — Affichage R12.45.84</title><style>body{color:#172b41;background:#f4f7fb;font:15px/1.6 system-ui,sans-serif;margin:0;padding:24px}main{max-width:800px;background:#fff;padding:24px;border:1px solid #ccd5e0;border-radius:12px;margin:auto}h1{font-size:24px}small{color:#526478}</style><meta name="color-scheme" content="only light"><style>
+/* SIGMA R12.45.84 — compatibilité thème clair des widgets, y compris si Grist impose le sombre.
+   Ne modifie ni les droits, ni les masquages, ni les événements ou les formulaires. */
+:root, body, input, select, textarea, button, dialog {
+  color-scheme: light !important;
+  color-scheme: only light !important;
+}
+/* Les contrôles natifs de calendrier/heure restent sur un fond clair cohérent. */
+input:is([type="date"], [type="time"], [type="datetime-local"], [type="month"], [type="week"]) {
+  color: #20364a !important;
+  background-color: #fff !important;
+}
+input:is([type="date"], [type="time"], [type="datetime-local"], [type="month"], [type="week"]):disabled,
+input:is([type="date"], [type="time"], [type="datetime-local"], [type="month"], [type="week"])[readonly] {
+  color: #536477 !important;
+  background-color: #f4f7fa !important;
+}
+/* Préserver les couleurs système dans les modes d'accessibilité (contraste forcé). */
+@media (forced-colors: none) {
+  input::placeholder, textarea::placeholder { color: #596b7d; opacity: 1; }
+  select option, select optgroup { background-color: #fff; color: #20364a; }
+}
+/* Pas de filtre inversé, ni de remplacement des pictogrammes natifs. */
+</style></head><body><main><small>Σ SIGMA · R12.45.28 · Affichage R12.45.84 TEST</small><h1>Tables techniques</h1><p>Les pages de données internes ont été regroupées sous cette rubrique pour alléger la navigation. Les widgets métier restent accessibles dans les pages habituelles.</p><p>Les tables, leurs références et leurs règles d'accès n'ont pas été supprimées ni modifiées. Le regroupement est uniquement ergonomique : il ne confère et ne retire aucun droit.</p><p>Dépliez cette rubrique dans la barre latérale de Grist pour retrouver les tables auxquelles vous êtes déjà autorisé à accéder.</p></main></body></html>
