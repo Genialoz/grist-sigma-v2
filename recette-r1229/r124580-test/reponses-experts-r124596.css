@@ -1,0 +1,7 @@
+/* SIGMA R12.45.96 TEST — fil de réponses, compatible palette claire existante. */
+.sigma-reply-thread{margin-top:1rem;padding-top:.75rem;border-top:1px solid #d6e0ea;color:#18324b}
+.sigma-reply-thread h5{font-size:.95rem;margin:.25rem 0 .65rem;font-weight:650}
+.sigma-reply-item{margin:.5rem 0;padding:.65rem .85rem;border-left:3px solid #6388a8;background:#f5f8fb;border-radius:4px;overflow-wrap:anywhere}
+.sigma-reply-item p{margin:.35rem 0}.sigma-reply-text{white-space:pre-wrap}
+.sigma-reply-form{display:grid;gap:.55rem;margin-top:.8rem}.sigma-reply-form label{display:block}.sigma-reply-form textarea{display:block;width:100%;box-sizing:border-box;margin-top:.3rem;resize:vertical;min-height:4rem;background:#fff;color:#18324b;border:1px solid #8499ad;border-radius:5px;padding:.55rem;font:inherit}.sigma-reply-form button{justify-self:start}.sigma-reply-check{display:flex!important;align-items:flex-start;gap:.5rem}.sigma-reply-check input{flex:0 0 auto;margin-top:.2rem}
+.sigma-reply-compose{margin-top:.65rem}.sigma-reply-compose>summary{cursor:pointer;font-weight:600;color:#174e77}.sigma-reply-compose[open]>summary{margin-bottom:.4rem}
