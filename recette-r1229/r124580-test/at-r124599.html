@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"/><meta content="width=device-width,initial-scale=1" name="viewport"/><title>SIGMA – Autorité de traitement — R12.45.99</title><link href="rapports.css?v=2.4.0" rel="stylesheet"/><link href="sigma-redaction.css?v=2.8.2.3" rel="stylesheet"/><link href="rapport-circuit.css?v=r12.24.2" rel="stylesheet"/><link href="at-suivi.css?v=r12.32.0-suivi3" rel="stylesheet"/><script src="https://docs.getgrist.com/grist-plugin-api.js"></script><script defer="" src="sigma-redaction.js?v=2.8.2.5"></script><script defer="" src="circuit-rapport-core-r124575.js?v=r12.45.75"></script><script defer="" src="rapport-circuit-grist-r124575.js?v=r12.45.75"></script><script defer="" src="at-suivi-form.js?v=r12.32.0-suivi3"></script><link href="at-mission-ui-r123626.css?v=r12.36.2.6" rel="stylesheet"/><script defer="" src="at-mission-ui-r123626.js?v=r12.36.2.6"></script><link href="portail-editor-r123622.css?v=r12.36.2.2" rel="stylesheet"/><script defer="" src="sigma-relecture-r12370.js?v=r12.37.0"></script><script defer="" src="navigation-r124585.js?v=r12.45.85"></script><script defer="" src="at-r124585.js?v=r12.45.85"></script><meta content="only light" name="color-scheme"/><link href="sigma-affichage-r124584.css?v=r12.45.84" rel="stylesheet"/></head>
+<body class="sigma-at-page">
+<header class="at-topbar"><div><div class="at-brand">Σ SIGMA <small>R12.45.99</small></div><div class="at-subtitle">Autorité de traitement</div></div><div><a class="at-refresh" hidden="" id="at-portal-back" rel="noopener noreferrer" target="_blank">Retour à l’espace métier</a> <button class="at-refresh" id="at-reload" type="button">Actualiser</button></div></header>
+<main class="at-main">
+<p aria-live="polite" id="at-status" role="status"></p>
+<section hidden="" id="at-home">
+<div class="at-intro"><h1>Mes signalements à traiter</h1><p class="hint">Retrouvez vos rapports transmis et actualisez les suites données. Seules vos missions actives sont consultables.</p></div>
+<div aria-label="Filtres rapides des missions" class="at-counts" id="at-counts"></div>
+<section aria-labelledby="at-list-title" class="panel at-list-panel">
+<h2 id="at-list-title">Liste des missions</h2>
+<div class="at-toolbar"><label>Recherche<input autocomplete="off" id="at-search" placeholder="Référence ou titre du rapport" type="search"/></label><label>État du suivi<select id="at-filter"><option value="all">Tous</option><option value="todo">À renseigner</option><option value="progress">En cours</option><option value="correction">Rectification demandée</option><option value="done">Suites renseignées</option><option value="check">À vérifier</option></select></label><label>Trier par<select id="at-sort"><option value="recent">Transmission récente</option><option value="old">Transmission ancienne</option><option value="reference">Référence</option></select></label></div>
+<div class="at-table-wrap"><table class="at-table"><thead><tr><th scope="col">Référence / rapport</th><th scope="col">Transmission</th><th scope="col">État du suivi</th><th scope="col">Dernière actualisation</th><th scope="col"><span class="at-sr-only">Action</span></th></tr></thead><tbody id="at-list"></tbody></table></div>
+<div class="at-empty" hidden="" id="at-empty"></div>
+<div class="at-pagination"><p aria-live="polite" class="hint" id="at-range"></p><label>Par page<select id="at-page-size"><option>10</option><option>25</option><option>50</option></select></label><div class="at-page-buttons"><button class="secondary" id="at-prev" type="button">Précédent</button><button class="secondary" id="at-next" type="button">Suivant</button></div></div>
+</section>
+</section>
+<section class="panel at-detail" hidden="" id="at-detail">
+<button class="secondary at-back" id="at-back" type="button">← Retour à mes missions</button>
+<div class="at-detail-head"><div><h1 id="at-title" tabindex="-1"></h1><p class="hint" id="at-meta"></p></div><span class="at-state at-state-done">Mission active</span></div>
+<nav aria-label="Rubriques de la mission" class="sigma-at-tabs"><button data-at-tab="report" type="button">Lire le rapport</button><button data-at-tab="suivi" type="button">Indiquer le suivi</button><button data-at-tab="history" type="button">Historique</button></nav>
+<section id="at-tab-report"><h2>Rapport transmis</h2><div class="report-body" id="at-report"></div></section>
+<section hidden="" id="at-tab-suivi"><h2>Formulaire de suivi</h2><div id="at-corrections"></div><form id="at-form"></form></section>
+<section hidden="" id="at-tab-history"><h2>Historique des suites et rectifications</h2><div id="at-history"></div></section>
+</section>
+</main></body></html>
