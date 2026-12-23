@@ -1,0 +1,200 @@
+/* SIGMA R12.45.106 TEST — validation de cohérence des agrégats ; aucune lecture supplémentaire. */
+(function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else root.SigmaPilotage=api;})(typeof window==='undefined'?globalThis:window,function(){'use strict';
+const VERSION='R12.45.106 TEST';
+const metrics=[['total','Signalements reçus'],['new','Nouveaux'],['active','En cours'],['closed','Clôturés'],['archived','Dont archivés'],['outside','Dossiers avec uniquement des faits hors champ'],['facts','Faits non retirés'],['withInterview','Dossiers avec entretien'],['interviews','Entretiens datés, non annulés, à la date du jour'],['orientations','Orientations réalisées (dernière version)'],['aids','Aides réalisées (dernière version)'],['approved','Dossiers avec rapport final validé'],['transmitted','Dossiers avec au moins une transmission à une autorité de traitement']];
+const groupLabels={themes:'Thèmes — dossiers distincts',criteria:'Critères de discrimination — dossiers distincts',orientations:'Orientations réalisées — dossiers distincts',aids:'Aides réalisées — dossiers distincts',suites:'Suites déclarées réalisées / terminées — dossiers distincts',at_measure_status:'Mesures par type et état (autorités de traitement) — dossiers distincts',at_legacy_status:'Suivis historiques — état global — dossiers distincts',at_victim_info:'Information du personnel victime — dossiers distincts',composition:'Organisation — composition (fonction et genre)',composition_total:'Organisation — effectif distinct par cellule',composition_roles:'Organisation — rôles de composition (non additifs)',composition_formation:'Organisation — formation des membres',composition_completude:'Organisation — fiches de composition'};
+const roles=['Déclarant','Victime','Témoin','Personne mise en cause'];const axes=['genre','catégorie','âge','relation','catégorie et genre','âge et genre'];
+const groups=[...Object.keys(groupLabels),...roles.flatMap(r=>axes.map(a=>r+' / '+a))];
+const comparisonNote="Comparaison des cohortes par année de saisine, selon leur état actuel. Ne mesure ni les clôtures annuelles ni les stocks au 31 décembre. Année sans observation : non renseigné (pas de zéro imputé). Année avec seulement certaines cellules observées : couverture incomplète, aucun total consolidé. Les données ne sont pas figées. Un exercice observé uniquement via une fiche d’organisation peut présenter zéro dossier enregistré ; cela ne prouve pas une remontée exhaustive.";
+const note='Année de saisine : état actuel des dossiers et actions associées, archives incluses. Un dossier peut relever de plusieurs thèmes, personnes ou actions ; les ventilations ne sont pas additives. Le délai utilise la date d’orientation saisie, pas un horodatage de réalisation. Les totaux généraux restent visibles. La protection des ventilations et délais est calculée dans Grist, par cellule et année. Un résultat masqué n’est pas un zéro. Les ventilations par rôle comptent des dossiers distincts, et non des personnes. Les entretiens futurs ou sans date sont exclus. Les transmissions comptent les dossiers ayant une transmission enregistrée, pas nécessairement active. Ce pilotage ne constitue pas un bilan DGAFP certifié. Composition : responsables de cellule, écoutantes et écoutants, expertes et experts actifs, dédoublonnés dans chaque cellule ; les agrégats multi-cellules comptent des participations. Les anciens exercices ne sont pas recalculés à partir des habilitations actuelles. Politique de confidentialité à valider avec le DPO.';
+const MASK='Masqué',UNAVAILABLE='Indisponible',EMPTY='Non renseigné',PARTIAL='Couverture incomplète';
+const integer=n=>Number.isSafeInteger(n)&&n>=0;
+function parse(s,detail=false){if(typeof s!=='string')throw Error('Données non autorisées ou non calculées.');const x=JSON.parse(s);if(!x||typeof x!=='object'||Array.isArray(x))throw Error('Agrégat indisponible.');if(detail&&(x.version!==2||!x.years||typeof x.years!=='object'||Array.isArray(x.years)||!integer(x.threshold)||x.threshold===1||x.threshold>100||!integer(x.policyId)))throw Error('Agrégat non recalculé. Actualisez le document Grist.');return detail?x.years:x;}
+function policyOf(cells){let policy=null;for(const c of cells){parse(c.Pilotage_Detail_JSON,true);const {threshold,policyId}=JSON.parse(c.Pilotage_Detail_JSON);if(policy&&(policy.threshold!==threshold||policy.policyId!==policyId))throw Error('Politique statistique en cours de recalcul. Actualisez.');policy={threshold,policyId};}return policy||{threshold:5,policyId:0};}
+function add(a,b){if(a===null||b===null)return null;if(!integer(a)||!integer(b))throw Error('Valeur statistique invalide.');const n=a+b;if(!integer(n))throw Error('Total statistique hors limites.');return n;}
+const baseKeys=['total','new','active','closed','archived'];
+const detailKeys=metrics.map(([k])=>k).filter(k=>!baseKeys.includes(k));
+const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+function validateScope(cells){
+ if(!Array.isArray(cells)||!cells.length)throw Error('Aucune cellule accessible : aucun indicateur calculable.');
+ const ids=new Set();for(const c of cells){if(!record(c)||!Number.isSafeInteger(c.id)||c.id<=0||ids.has(c.id))throw Error('Périmètre statistique incohérent.');ids.add(c.id);}
+}
+function validateYear(base,detail,y){
+ const hasBase=Object.hasOwn(base,y),hasDetail=Object.hasOwn(detail,y);
+ const b=hasBase?base[y]:{},d=hasDetail?detail[y]:null;
+ const fail=()=>{throw Error('Agrégats incomplets ou incohérents pour '+y+'. Actualisez le document Grist.');};
+ if(hasBase&&(!record(b)||baseKeys.some(k=>!Object.hasOwn(b,k)||!integer(b[k]))||b.total===0||b.new+b.active+b.closed!==b.total||b.archived>b.closed))fail();
+ if(!hasDetail){if(hasBase)fail();return {b,d};}
+ if(!record(d)||!record(d.counts)||!record(d.groups)||!record(d.org))fail();
+ const counts=d.counts,received=Object.hasOwn(counts,'received')?counts.received:0;
+ if(!integer(received)||received!==(hasBase?b.total:0))fail();
+ for(const k of detailKeys){if(!Object.hasOwn(counts,k)||(!integer(counts[k])&&!(counts[k]===null&&['orientations','aids'].includes(k))))fail();}
+ if(!received&&detailKeys.some(k=>counts[k]!==0))fail();
+ if(received&&['outside','withInterview','approved','transmitted'].some(k=>counts[k]>received))fail();
+ return {b,d};
+}
+function aggregate(cells,year){validateScope(cells);const policy=policyOf(cells),K=policy.threshold;const totals=Object.fromEntries(metrics.map(([k])=>[k,0])),g=Object.fromEntries(groups.map(k=>[k,{}])),org={};let orgMasked=false,delaySum=0,delayN=0,delayMasked=false,delayUnavailable=false;for(const cell of cells){const base=parse(cell.Pilotage_JSON),detail=parse(cell.Pilotage_Detail_JSON,true);const ys=year?[year]:[...new Set([...Object.keys(base),...Object.keys(detail)])];for(const y of ys){if(!/^\d{4}$/.test(y))throw Error('Exercice invalide.');const {b,d}=validateYear(base,detail,y);for(const [k] of metrics){const v=Object.hasOwn(b,k)?b[k]:d&&Object.hasOwn(d.counts,k)?d.counts[k]:0;totals[k]=add(totals[k],v);}if(!d)continue;if(!d.counts||!d.groups||!d.org)throw Error('Agrégat incomplet.');for(const k of groups){const isComposition=k==='composition'||k.startsWith('composition_');if(isComposition&&!year&&d.compositionMethod!=='habilitations-actives-v1')continue;const v=d.groups[k];if(k.startsWith('at_')&&d.atDetailMethod!=='latest-mission-v1'){g[k]=UNAVAILABLE;continue;}if(isComposition&&k!=='composition'&&d.compositionMethod!=='habilitations-actives-v1'){g[k]=UNAVAILABLE;continue;}if(v===UNAVAILABLE){g[k]=UNAVAILABLE;continue;}if(g[k]===UNAVAILABLE)continue;if(v===null){g[k]=null;continue;}if(g[k]===null||v===undefined)continue;if(typeof v!=='object'||Array.isArray(v))throw Error('Ventilation invalide.');for(const [label,n] of Object.entries(v)){if(!integer(n)||(n>0&&n<K))throw Error('Petit effectif non protégé.');g[k][label]=add(g[k][label]||0,n);}}if(Object.hasOwn(d.org,"Ventilation organisation masquée"))orgMasked=true;for(const [k,v] of Object.entries(d.org))org[k]=add(Object.hasOwn(org,k)?org[k]:0,v);if(d.delayStatus==='unavailable')delayUnavailable=true;else if(d.delayStatus==='masked')delayMasked=true;else if(d.delayStatus==='empty'&&d.delay===null){}else if(d.delayStatus==='available'&&Array.isArray(d.delay)&&integer(d.delay[0])&&integer(d.delay[1])&&d.delay[1]>0&&d.delay[1]>=K){delaySum+=d.delay[0];delayN+=d.delay[1];}else throw Error('Délai invalide.');}}
+const compKeys=groups.filter(k=>k==='composition'||k.startsWith('composition_'));for(const k of compKeys){const missing=cells.some(cell=>{const d=parse(cell.Pilotage_Detail_JSON,true);const rows=year?[d[year]]:Object.values(d);return !rows.some(r=>r?.compositionMethod==='habilitations-actives-v1');});if(missing&&(!year||k!=='composition'))g[k]=UNAVAILABLE;}if(orgMasked){for(const k of Object.keys(org))if(k!=="fiches")delete org[k];org["Ventilation organisation masquée"]=null;}return {totals,groups:g,org,policy,delay:delayUnavailable||delayMasked||!delayN?null:Math.round(delaySum/delayN*10)/10,delayStatus:delayUnavailable?UNAVAILABLE:delayMasked?MASK:!delayN?EMPTY:null};}
+function sliceYears(cells,from,to){
+ validateScope(cells);policyOf(cells);
+ if(typeof from!=='string'||typeof to!=='string'||!/^\d{4}$/.test(from)||!/^\d{4}$/.test(to)||from<'1900'||to>'9998'||from>to)throw Error('Période d’exercices invalide.');
+ const keep=map=>{if(Object.keys(map).some(y=>!/^\d{4}$/.test(y)||y<'1900'||y>'9998'))throw Error('Exercice invalide.');return Object.fromEntries(Object.entries(map).filter(([y])=>y>=from&&y<=to));};
+ return cells.map(c=>{const base=parse(c.Pilotage_JSON),detail=parse(c.Pilotage_Detail_JSON,true);const raw=JSON.parse(c.Pilotage_Detail_JSON);return {...c,Pilotage_JSON:JSON.stringify(keep(base)),Pilotage_Detail_JSON:JSON.stringify({...raw,years:keep(detail)})};});
+}
+// Présence dans les projections déjà autorisées, et non certification des remontées.
+function annualCoverage(cells,years){
+ validateScope(cells);policyOf(cells);
+ if(!Array.isArray(years)||!years.length||new Set(years).size!==years.length||years.some(y=>typeof y!=='string'||!/^\d{4}$/.test(y)||y<'1900'||y>'9998'))throw Error('Exercices invalides.');
+ const maps=cells.map(c=>[parse(c.Pilotage_JSON),parse(c.Pilotage_Detail_JSON,true)]);
+ return years.map(year=>{let observed=0;for(const [base,detail] of maps){validateYear(base,detail,year);if(Object.hasOwn(base,year)||Object.hasOwn(detail,year))observed++;}return {year,observed,expected:cells.length,status:observed===0?EMPTY:observed===cells.length?'Observé':PARTIAL};});
+}
+function coverageTable(coverage){return {title:'Couverture des projections annuelles',headers:['Exercice','Cellules observées / attendues'],rows:coverage.map(c=>[c.year,c.observed+' / '+c.expected+' — '+c.status])};}
+function annualYears(cells){return [...new Set(cells.flatMap(c=>[...Object.keys(parse(c.Pilotage_JSON)),...Object.keys(parse(c.Pilotage_Detail_JSON,true))]))].sort();}
+function requireAnnualCoverage(cells,years){const coverage=annualCoverage(cells,years);const missing=coverage.filter(c=>c.observed<c.expected);if(missing.length){const none=coverage.every(c=>c.observed===0);throw Error((none?'Non renseigné : aucun exercice observé.':PARTIAL+'.')+' '+missing.length+' exercice(s) sur '+coverage.length+' sans couverture de toutes les cellules. Aucun bilan ni export disponible.');}return coverage;}
+function hasObservation(cells,year){validateScope(cells);policyOf(cells);return cells.some(c=>{const b=parse(c.Pilotage_JSON),d=parse(c.Pilotage_Detail_JSON,true);return year?Object.hasOwn(b,year)||Object.hasOwn(d,year):Object.keys(b).length>0||Object.keys(d).length>0;});}
+const fmt=n=>n===null?UNAVAILABLE:typeof n==='number'?n.toLocaleString('fr-FR'):String(n);
+function tables(data){const table=(title,rows)=>({title,headers:['Indicateur / modalité','Valeur'],rows});const out=[table('Activité consolidée',[...metrics.map(([k,l])=>[l,data.totals[k]===null?UNAVAILABLE:data.totals[k]]),['Délai moyen saisine → date de la première orientation au statut Réalisée (jours)',data.delayStatus||data.delay]])];for(const [k,v] of Object.entries(data.groups)){out.push(table(groupLabels[k]||k,v===null?[['Distribution masquée',MASK]]:v===UNAVAILABLE?[['Distribution indisponible',UNAVAILABLE]]:Object.entries(v).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0],'fr'))));}out.push(table('Organisation — fiches par exercice',Object.entries(data.org).map(([k,v])=>[k,v===null?MASK:v]).sort((a,b)=>a[0].localeCompare(b[0],'fr'))));return out;}
+function comparison(cells,end,span=5){
+ validateScope(cells);policyOf(cells);
+ if(![3,5,10].includes(span))throw Error('Durée de comparaison invalide.');
+ const observed=new Set();for(const c of cells){for(const y of [...Object.keys(parse(c.Pilotage_JSON)),...Object.keys(parse(c.Pilotage_Detail_JSON,true))]){if(!/^\d{4}$/.test(y)||Number(y)<1900||Number(y)>9998)throw Error('Exercice invalide.');observed.add(y);}}
+ if(!end){if(!observed.size)return {years:[],rows:[],tables:[]};end=[...observed].sort().at(-1);}
+ if(typeof end!=='string'||!/^\d{4}$/.test(end)||Number(end)<1900||Number(end)>9998)throw Error('Exercice invalide.');
+ const years=Array.from({length:Math.min(span,Number(end)-1899)},(_,i)=>String(Number(end)-Math.min(span,Number(end)-1899)+1+i));
+ const coverage=annualCoverage(cells,years);const annual=coverage.map(c=>c.observed===c.expected?aggregate(cells,c.year):null);
+ const defs=[...metrics,['delay','Délai moyen de la première orientation (jours)']];
+ const rows=defs.map(([k,label])=>({label,values:annual.map((a,i)=>a===null?coverage[i].status:k==='delay'?(a.delayStatus||a.delay):a.totals[k]===null?UNAVAILABLE:a.totals[k])}));
+ return {years,rows,coverage,tables:[coverageTable(coverage),...years.map((y,i)=>({title:y+' — Cohorte de saisine',headers:['Indicateur','Valeur'],rows:rows.map(r=>[r.label,r.values[i]])}))]};
+}
+const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;};
+const sections=[['all','Vue d’ensemble'],['activity','Activité'],['themes','Faits et discriminations'],['persons','Personnes concernées'],['care','Accompagnement et suites'],['org','Organisation des cellules'],['compare','Comparaison annuelle']];
+const labels=Object.fromEntries(metrics);
+function dashboard(root,cells,national){
+ if(!root)return;
+ const oldY=root.querySelector('[data-pilotage-year]')?.value,oldC=root.querySelector('[data-pilotage-cell]')?.value;
+ let which=root.querySelector('[data-pilotage-group][aria-pressed="true"]')?.dataset.pilotageGroup||'all',role=root.querySelector('[data-pilotage-role][aria-pressed="true"]')?.dataset.pilotageRole||roles[0];
+ const oldExport=root.querySelector('[data-pilotage-export-scope]')?.value||'all';
+ const oldSpan=root.querySelector('[data-pilotage-span]')?.value||'5';
+ const oldFrom=root.querySelector('[data-pilotage-from]')?.value,oldTo=root.querySelector('[data-pilotage-to]')?.value;
+ const oldPeriodFrom=root.querySelector('[data-period-from]')?.value,oldPeriodTo=root.querySelector('[data-period-to]')?.value,oldPeriodMode=root.querySelector('[data-period-mode]')?.value,oldSchoolYear=root.querySelector('[data-period-school-year]')?.value;
+ root.replaceChildren(); const shell=el('div',undefined,'pilotage-shell');root.append(shell);
+ const header=el('div',undefined,'pilotage-heading');header.append(el('h2',national?'Pilotage national VDHAS':'Pilotage de ma cellule'),el('span','R12.45.106','pilotage-version'));shell.append(header);
+ const methodology=el('details',undefined,'pilotage-method');methodology.append(el('summary','Périmètre, méthode et confidentialité'),el('p',note,'hint'));shell.append(methodology);
+ try{
+  validateScope(cells);
+  policyOf(cells);
+  const ys=[...new Set(cells.flatMap(c=>[...Object.keys(parse(c.Pilotage_JSON)),...Object.keys(parse(c.Pilotage_Detail_JSON,true))]))].filter(y=>/^\d{4}$/.test(y)).sort().reverse();
+  const toolbar=el('div',undefined,'pilotage-toolbar'),sel=el('select'),cs=el('select');sel.dataset.pilotageYear='';cs.dataset.pilotageCell='';
+  sel.add(new Option('Toutes les années observées',''));for(const y of ys)sel.add(new Option(y,y));if(ys.length)sel.add(new Option('Période d’exercices complets','__range__'));sel.add(new Option('Année scolaire / période consolidée','__blocks__'));
+  cs.add(new Option(national?'Toutes les cellules':'Toutes mes cellules',''));for(const c of cells)cs.add(new Option(c.Nom||c.Code||'Cellule '+c.id,String(c.id)));
+  for(const [control,old] of [[sel,oldY],[cs,oldC]]){if(old&&![...control.options].some(o=>o.value===old))control.add(new Option('Sélection précédente indisponible',old));}
+  for(const [label,control,old] of [['Année de saisine / exercice',sel,oldY],['Périmètre',cs,oldC]]){if([...control.options].some(o=>o.value===old))control.value=old;const lab=el('label',label,'field');lab.append(control);toolbar.append(lab);}
+  const from=el('select'),to=el('select');from.dataset.pilotageFrom='';to.dataset.pilotageTo='';for(const y of ys){from.add(new Option(y,y));to.add(new Option(y,y));}for(const [control,old] of [[from,oldFrom],[to,oldTo]])if(old&&!ys.includes(old))control.add(new Option(old+' (non observé)',old));from.value=oldFrom||ys.at(-1)||'';to.value=oldTo||ys[0]||'';const fromLabel=el('label','Du 1er janvier','field'),toLabel=el('label','Au 31 décembre','field');fromLabel.append(from);toLabel.append(to);toolbar.append(fromLabel,toLabel);
+  const periodMode=el('select'),schoolYear=el('select'),periodFrom=el('input'),periodTo=el('input');periodMode.dataset.periodMode='';schoolYear.dataset.periodSchoolYear='';periodFrom.dataset.periodFrom='';periodTo.dataset.periodTo='';periodFrom.type=periodTo.type='date';
+  periodMode.add(new Option('Année scolaire','school'));periodMode.add(new Option('Année civile (blocs protégés)','calendar'));periodMode.add(new Option('Période personnalisée (blocs complets)','custom'));periodMode.add(new Option('Dates libres (fourchettes, non exactes)','bounds'));
+  const now=new Date(),currentYear=now.getFullYear(),school=now.getMonth()>=8?currentYear:currentYear-1;const periodYears=[...new Set([String(currentYear),String(school),...ys,...ys.map(y=>String(Number(y)-1))])].filter(y=>Number(y)>=1900&&Number(y)<9998).sort().reverse();for(const y of periodYears)schoolYear.add(new Option(y,y));schoolYear.value=periodYears.includes(oldSchoolYear)?oldSchoolYear:String(school);periodMode.value=['school','calendar','custom','bounds'].includes(oldPeriodMode)?oldPeriodMode:'school';periodFrom.value=oldPeriodFrom||school+'-09-01';periodTo.value=oldPeriodTo||(school+1)+'-08-31';
+  const periodLabels=[[periodMode,'Type de période'],[schoolYear,'Année de début'],[periodFrom,'Du (inclus)'],[periodTo,'Au (inclus)']].map(([input,title])=>{const l=el('label',title,'field');l.append(input);toolbar.append(l);return l;});
+  function usePreset(){if(['school','calendar'].includes(periodMode.value)){const [a,b]=window.SigmaPilotagePeriods.preset(periodMode.value,Number(schoolYear.value));periodFrom.value=a;periodTo.value=b;}draw();}
+  periodMode.onchange=schoolYear.onchange=usePreset;periodFrom.onchange=periodTo.onchange=()=>{if(periodMode.value!=='bounds')periodMode.value='custom';draw();};
+  const span=el('select');span.dataset.pilotageSpan='';for(const n of [3,5,10])span.add(new Option(n+' ans',String(n)));span.value=['3','5','10'].includes(oldSpan)?oldSpan:'5';const spanLabel=el('label','Durée de comparaison','field');spanLabel.append(span);toolbar.append(spanLabel);
+  shell.append(toolbar);
+  const nav=el('nav',undefined,'pilotage-tabs');nav.setAttribute('aria-label','Rubriques statistiques');
+  for(const [k,l] of sections){const b=el('button',l,'pilotage-tab');b.type='button';b.dataset.pilotageGroup=k;b.addEventListener('click',()=>{which=k;draw();});nav.append(b);}shell.append(nav);
+  const exports=el('div',undefined,'pilotage-exports'),scope=el('select');scope.dataset.pilotageExportScope='';scope.add(new Option('Rapport complet','all'));scope.add(new Option('Rubrique / profil affiché','current'));scope.value=oldExport;const scopeLabel=el('label','Périmètre de l’export','field');scopeLabel.append(scope);
+  const excel=el('button','Exporter Excel (.xlsx)','btn btn-light'),ppt=el('button','Exporter PowerPoint (.pptx)','btn btn-light');for(const b of [excel,ppt])b.type='button';exports.append(scopeLabel,excel,ppt);shell.append(exports);
+  const msg=el('p','','pilotage-message');msg.setAttribute('role','status');shell.append(msg);
+  const body=el('div',undefined,'pilotage-body');shell.append(body);let current=null,complete=null;
+  function tablePanel(t,chart=true){
+   const panel=el('details',undefined,'pilotage-card');panel.open=true;panel.append(el('summary',t.title,'pilotage-card-title'));
+   if(!t.rows.length){panel.append(el('p','Aucune donnée renseignée pour cette ventilation.','pilotage-empty'));return panel;}
+   if(t.rows.length===1&&t.rows[0][1]===MASK&&t.rows[0][0]==='Distribution masquée'){panel.append(el('p','Distribution masquée','pilotage-empty'));return panel;}
+   const scroll=el('div',undefined,'pilotage-table-scroll'),tbl=el('table',undefined,'pilotage-table'),head=el('thead'),tr=el('tr');for(const h of t.headers)tr.append(el('th',h));head.append(tr);tbl.append(head);
+   const tb=el('tbody'),max=Math.max(1,...t.rows.map(r=>typeof r[1]==='number'?r[1]:0));
+   for(const [label,v] of t.rows){const row=el('tr'),td=el('td',label),value=el('td',v===null||typeof v==='string'?'—':fmt(v));if(v===null||typeof v==='string'){value.className='pilotage-muted';value.textContent=fmt(v);value.title=fmt(v);}if(chart&&typeof v==='number'&&v>0){const track=el('div',undefined,'pilotage-track'),bar=el('div');bar.style.width=(v/max*100)+'%';track.setAttribute('aria-hidden','true');track.append(bar);td.append(track);}row.append(td,value);tb.append(row);}
+   tbl.append(tb);scroll.append(tbl);panel.append(scroll);return panel;
+  }
+  function cards(data,keys){const grid=el('div',undefined,'pilotage-kpis');for(const k of keys){const v=data.totals[k],card=el('div',undefined,'pilotage-kpi');card.append(el('span',labels[k]),el('strong',v===null?'—':fmt(v),v===null||typeof v==='string'?'pilotage-muted':'pilotage-number'));if(v===null){card.append(el('small','Indisponible'));}grid.append(card);}return grid;}
+  function group(title,desc){const node=el('section',undefined,'pilotage-section');node.append(el('h3',title));if(desc)node.append(el('p',desc,'pilotage-subtitle'));body.append(node);return node;}
+  function panels(parent,ts,chart=true){const grid=el('div',undefined,'pilotage-panels');for(const t of ts)grid.append(tablePanel(t,chart));parent.append(grid);}
+  function makeTable(title,rows){return {title,headers:['Indicateur / modalité','Valeur'],rows};}
+  function draw(){
+   body.replaceChildren();msg.textContent='';current=complete=null;excel.disabled=ppt.disabled=true;
+   for(const b of nav.children)b.setAttribute('aria-pressed',String(b.dataset.pilotageGroup===which));
+   const blocks=sel.value==='__blocks__';spanLabel.hidden=which!=='compare'||blocks;span.disabled=which!=='compare'||blocks;scope.disabled=which==='compare';const ranged=sel.value==='__range__';fromLabel.hidden=toLabel.hidden=!ranged;from.disabled=!ranged||which==='compare';to.disabled=!ranged;periodLabels.forEach((l,i)=>{l.hidden=!blocks||(i===1&&['custom','bounds'].includes(periodMode.value));l.querySelector('input,select').disabled=l.hidden;});
+   try{
+    const sourceSubset=cs.value?cells.filter(c=>String(c.id)===cs.value):cells;if(!sourceSubset.length)throw Error('La cellule précédemment sélectionnée n’est plus disponible. Choisissez un autre périmètre.');const subset=ranged&&which!=='compare'?sliceYears(sourceSubset,from.value,to.value):sourceSubset;const selectedYear=ranged?(from.value===to.value?from.value:''):sel.value;
+    if(blocks&&['compare','org'].includes(which)){body.append(el('p',which==='org'?'Les données d’organisation décrivent des exercices ou la composition actuelle. Sélectionnez une année civile pour les consulter.':'La comparaison annuelle reste disponible avec les exercices civils. Sélectionnez une autre rubrique pour le bilan de période.','pilotage-empty'));return;}
+    if(which==='compare'){
+     const comp=comparison(subset,ranged?to.value:sel.value,Number(span.value));
+     const g=group('Comparaison annuelle des cohortes',comparisonNote+' Le filtre année fixe le dernier exercice ; à défaut, le dernier exercice observé dans le périmètre.');
+     if(!comp.years.length){g.append(el('p','Aucun exercice observé dans ce périmètre.','pilotage-empty'));return;}
+     g.append(tablePanel(coverageTable(comp.coverage),false));
+     const scroll=el('div',undefined,'pilotage-table-scroll'),table=el('table',undefined,'pilotage-table'),thead=el('thead'),tr=el('tr');
+     table.style.minWidth=(280+110*comp.years.length)+'px';const heading=el('th','Indicateur');heading.scope='col';heading.style.width='280px';tr.append(heading);for(const y of comp.years){const th=el('th',y);th.scope='col';th.style.width='110px';th.style.textAlign='right';tr.append(th);}thead.append(tr);table.append(thead);
+     const tb=el('tbody');for(const r of comp.rows){const line=el('tr'),th=el('th',r.label);th.scope='row';line.append(th);for(const v of r.values){const td=el('td',fmt(v));td.style.textAlign='right';if(typeof v==='string')td.className='pilotage-muted';line.append(td);}tb.append(line);}table.append(tb);scroll.append(table);g.append(scroll);
+     const policy=policyOf(subset);const meta={version:'SIGMA '+VERSION,title:'Comparaison annuelle des cohortes',scope:cs.selectedOptions[0].textContent,year:comp.years[0]+' – '+comp.years.at(-1),note:comparisonNote+' Seuil de confidentialité du pilotage : '+policy.threshold+' .'};
+     if(!comp.coverage.some(c=>c.status==='Observé')){msg.textContent='Aucun exercice entièrement observé : export non disponible.';return;}current=complete={...meta,tables:comp.tables};excel.disabled=ppt.disabled=false;msg.textContent='Exports limités à la comparaison affichée ; les exercices incomplets ne contiennent aucun total.';return;
+    }
+    let annualStatus=null;
+    if(!blocks){
+     if(ranged){const years=Array.from({length:Number(to.value)-Number(from.value)+1},(_,i)=>String(Number(from.value)+i));annualStatus=requireAnnualCoverage(sourceSubset,years);}
+     else if(selectedYear)annualStatus=requireAnnualCoverage(sourceSubset,[selectedYear]);
+     else{const years=annualYears(sourceSubset);if(!years.length){body.append(el('p','Non renseigné : aucun exercice observé dans ce périmètre. Aucun zéro imputé ; export non disponible.','pilotage-empty'));return;}annualStatus=annualCoverage(sourceSubset,years);}
+    }
+    if(blocks&&periodMode.value==='bounds'){
+     const r=window.SigmaPilotagePeriods.interval(subset,periodFrom.value,periodTo.value);
+     const all=tables(r.data).filter(t=>!t.title.startsWith('Organisation'));
+     const explain=r.exact?'Les bornes correspondent à des blocs complets ; les valeurs publiables sont exactes.':'Fourchettes calculées uniquement à partir des blocs calendaires déjà publiés. Le minimum inclut les blocs entièrement compris ; le maximum inclut tous les blocs qui recouvrent la période. Il ne s’agit pas d’un comptage exact des dates intermédiaires. Le délai moyen est indisponible sur les blocs partiels.';
+     const noteRange=explain+' Blocs utilisés : '+r.coveringFrom+' au '+r.coveringTo+'. Date de saisine, bornes incluses ; état actuel des dossiers. Tous les blocs attendus sont présents dans les agrégats des cellules sélectionnées ; cela ne certifie pas la complétude des remontées. 0 = aucun élément comptabilisé pour le compteur concerné dans les blocs observés ; masqué = protection ; indisponible = calcul non fiable. Les résultats masqués restent masqués. Organisation et conventions exclues.'+(periodTo.value>new Date().toISOString().slice(0,10)?' Période en cours ou future : bilan provisoire à la date d’actualisation.':'');
+     body.append(el('p',noteRange,'hint'));
+     let selected=all;
+     if(which==='activity')selected=[all[0]];
+     else if(which==='themes')selected=all.filter(t=>[groupLabels.themes,groupLabels.criteria].includes(t.title));
+     else if(which==='persons')selected=all.filter(t=>roles.some(r=>t.title.startsWith(r+' / ')));
+     else if(which==='care')selected=[makeTable('Accompagnement et traitement',all[0].rows.slice(7)),...all.filter(t=>[groupLabels.orientations,groupLabels.aids,groupLabels.suites,groupLabels.at_measure_status,groupLabels.at_legacy_status,groupLabels.at_victim_info].includes(t.title))];
+     panels(group(r.exact?'Résultats consolidés':'Fourchettes — pas de comptage exact'),selected,false);
+     const meta={version:'SIGMA '+VERSION,title:r.exact?'Bilan consolidé':'Bilan par fourchettes (non exact)',scope:cs.selectedOptions[0].textContent,year:'Du '+periodFrom.value+' au '+periodTo.value,note:noteRange};
+     complete={...meta,tables:all};current={...meta,tables:selected};excel.disabled=ppt.disabled=false;return;
+    }
+    const data=blocks?window.SigmaPilotagePeriods.aggregate(subset,periodFrom.value,periodTo.value):aggregate(subset,selectedYear),all=tables(data).filter(t=>!blocks||!t.title.startsWith('Organisation')),activity=all[0];const policyLabel=data.policy.threshold?'Protection active · seuil '+data.policy.threshold:'Protection désactivée — données fictives uniquement';
+    if(!blocks){body.append(el('p',selectedYear||ranged?'Tous les exercices demandés sont présents pour chaque cellule. La présence d’une projection ne certifie pas la complétude des remontées.':'Toutes les années observées : somme des observations disponibles, pas un bilan exhaustif sur une période commune. Les cellules et exercices absents ne sont pas imputés.','hint'));body.append(tablePanel(coverageTable(annualStatus),false));}
+    if(!blocks&&window.SigmaConventions){try{all.push(window.SigmaConventions.stats(subset));}catch(e){all.push({title:'Organisation — conventions (situation actuelle, hors filtre année)',headers:['Indicateur','Valeur'],rows:[['Données conventions',UNAVAILABLE]]});}}
+    const themeTables=all.filter(t=>[groupLabels.themes,groupLabels.criteria].includes(t.title));
+    const careTables=[makeTable('Accompagnement et traitement',activity.rows.slice(7)),...all.filter(t=>[groupLabels.orientations,groupLabels.aids,groupLabels.suites,groupLabels.at_measure_status,groupLabels.at_legacy_status,groupLabels.at_victim_info].includes(t.title))];
+    const orgTables=all.filter(t=>t.title.startsWith('Organisation')||t.title===groupLabels.composition);
+    let filtered=all;
+    const extractionDate=new Date().toISOString().slice(0,10),provisional=blocks&&periodTo.value>extractionDate;
+    const meta={version:'SIGMA '+VERSION,title:national?'Pilotage national VDHAS':'Pilotage de la cellule',scope:cs.selectedOptions[0].textContent,year:blocks?('Du '+periodFrom.value+' au '+periodTo.value):ranged?('Du 01/01/'+from.value+' au 31/12/'+to.value):(sel.value||'Toutes les années observées'),note:blocks?'Cohortes de saisine, bornes incluses. Tous les dossiers enregistrés des cellules du périmètre, selon leur état actuel. Blocs janvier–août et septembre–décembre. Masquage complémentaire des blocs d’une année, seuil '+data.policy.threshold+'. Les valeurs masquées restent masquées dans les totaux et exports. Tous les blocs attendus sont présents dans les agrégats ; cela ne certifie pas la complétude des remontées. Organisation et conventions hors de ce bilan. Qualification de confidentialité à compléter.'+(provisional?' Période en cours ou future : bilan provisoire à la date d’actualisation.':''):note+' '+policyLabel+'. Bilan civil : couverture détaillée dans le tableau dédié. Les exercices sans observation ne sont pas imputés ; la présence de données ne certifie pas la complétude des remontées.'+(ranged?' Période composée exclusivement d’exercices complets ; composition actuelle si incluse, conventions hors période.':'')};
+    if(!blocks){all.push(coverageTable(annualStatus));if(!selectedYear&&!ranged)meta.note+=' Toutes les années observées : somme des observations disponibles, non exhaustive sur une période commune.';}
+    complete={...meta,tables:all};
+    body.append(el('p',policyLabel+' · 0 = effectif nul ; masqué = protection ; indisponible = calcul non fiable ; non renseigné = aucune observation.','pilotage-legend'));if(blocks)body.append(el('p','Bilan consolidé sur tous les signalements enregistrés des cellules sélectionnées, y compris les dossiers non accessibles individuellement. Les bornes doivent correspondre à des blocs calendaires complets. Tous les blocs attendus sont présents ; cela ne certifie pas la complétude des remontées. Les données décrivent l’état actuel, pas un arrêté historique. Organisation et conventions restent disponibles dans le bilan civil.','hint'));if(provisional)body.append(el('p','Période en cours ou future : bilan provisoire à la date d’actualisation.','hint'));
+    if(which==='all'){
+     const overview=group('Activité en un coup d’œil','État actuel des signalements reçus sur le périmètre sélectionné.');overview.append(cards(data,['total','new','active','closed','archived']));
+     const charts=group('Principales répartitions','Nombre de dossiers ; les thèmes peuvent se cumuler.');
+     panels(charts,[makeTable('État des dossiers',['new','active','closed'].map(k=>[labels[k],data.totals[k]===null?UNAVAILABLE:data.totals[k]])),themeTables[0]]);
+     const follow=group('Prise en charge','Indicateurs clés du traitement des signalements.');follow.append(cards(data,['withInterview','orientations','approved','transmitted']));
+     const compositionOverview=orgTables.filter(t=>[groupLabels.composition_total,groupLabels.composition_roles].includes(t.title));if(!blocks)panels(group('Composition des cellules','Personnes distinctes par cellule ; une personne peut exercer plusieurs rôles. Pour toutes les années, situation actuelle uniquement.'),compositionOverview,false);
+     filtered=[makeTable('Activité en un coup d’œil',activity.rows.slice(0,5)),makeTable('État des dossiers',['new','active','closed'].map(k=>[labels[k],data.totals[k]===null?UNAVAILABLE:data.totals[k]])),themeTables[0],makeTable('Prise en charge',['withInterview','orientations','approved','transmitted'].map(k=>[labels[k],data.totals[k]===null?UNAVAILABLE:data.totals[k]])),...compositionOverview];
+    }else if(which==='activity'){
+     const a=group('Activité consolidée','Suivi des dossiers et de leur état actuel.');a.append(cards(data,['total','new','active','closed','archived']));
+     const t=makeTable('Activité détaillée',activity.rows.slice(5));panels(a,[makeTable('État des dossiers',['new','active','closed'].map(k=>[labels[k],data.totals[k]===null?UNAVAILABLE:data.totals[k]])),t],false);filtered=[makeTable('Activité consolidée',activity.rows.slice(0,5)),t];
+    }else if(which==='themes'){
+     panels(group('Faits et discriminations','Dossiers distincts par thème ou critère ; un dossier peut apparaître dans plusieurs modalités.'),themeTables);filtered=themeTables;
+    }else if(which==='persons'){
+     const a=group('Personnes concernées','Sélectionnez un rôle : chaque modalité compte des dossiers distincts, pas des personnes. Un dossier peut figurer dans plusieurs modalités.');const nav2=el('nav',undefined,'pilotage-role-tabs');nav2.setAttribute('aria-label','Rôle de la personne');
+     for(const r of roles){const b=el('button',r,'pilotage-tab');b.type='button';b.dataset.pilotageRole=r;b.setAttribute('aria-pressed',String(r===role));b.addEventListener('click',()=>{role=r;draw();Array.from(body.querySelectorAll('[data-pilotage-role]')).find(x=>x.dataset.pilotageRole===role)?.focus();});nav2.append(b);}a.append(nav2);
+     filtered=all.filter(t=>t.title.startsWith(role+' / '));panels(a,filtered);
+    }else if(which==='care'){
+     const a=group('Accompagnement et suites','Entretiens, actions réalisées, rapports et suites données.');a.append(cards(data,['withInterview','interviews','orientations','aids']));const careGrid=el('div',undefined,'pilotage-panels');careTables.forEach((t,i)=>careGrid.append(tablePanel(t,i!==0)));a.append(careGrid);filtered=careTables;
+    }else if(which==='org'){
+     panels(group('Organisation des cellules','Fiches par exercice et composition estimée. Composition actuelle : responsables de cellule, écoutantes, écoutants, expertes et experts distincts par cellule (une personne présente dans plusieurs cellules compte une participation dans chacune). Les rôles ne sont pas additifs. Toutes années = composition actuelle, non cumulée. Ventilation des exercices antérieurs = ancien répertoire, non comparable ; nouveaux effectifs historiques indisponibles. Les conventions décrivent la situation actuelle.'),orgTables);filtered=orgTables;
+    }
+    current={...meta,tables:blocks?filtered:[...filtered.filter(t=>t.title!=='Couverture des projections annuelles'),coverageTable(annualStatus)]};excel.disabled=ppt.disabled=false;
+   }catch(e){current=complete=null;excel.disabled=ppt.disabled=true;body.replaceChildren(el('p','Pilotage indisponible : '+String(e.message||e),'pilotage-empty'));}
+  }
+  for(const input of [sel,cs,span,from,to])input.addEventListener('change',draw);
+  for(const [btn,ext] of [[excel,'xlsx'],[ppt,'pptx']])btn.addEventListener('click',()=>{try{const model=scope.value==='all'?complete:current;if(!model)throw Error('Aucun agrégat disponible.');if(!window.SigmaPilotageExport)throw Error('Module d’export indisponible.');window.SigmaPilotageExport.download(model,ext);msg.textContent=which==='compare'?'Export préparé : comparaison affichée.':'Export préparé : '+scope.selectedOptions[0].textContent+'.';}catch(e){msg.textContent='Export impossible : '+String(e.message||e);}});
+  draw();
+ }catch(e){shell.append(el('p','Pilotage indisponible : '+String(e.message||e),'pilotage-empty'));}
+}
+return Object.freeze({aggregate,tables,dashboard,metrics,groups,note,policyOf,comparison,comparisonNote,hasObservation,sliceYears,annualCoverage,requireAnnualCoverage});});
