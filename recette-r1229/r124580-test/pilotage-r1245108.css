@@ -1,0 +1,31 @@
+/* R12.45.108 TEST — présentation du pilotage uniquement */
+.pilotage-shell .pilotage-filter-box{display:grid;gap:12px;padding:16px;border:1px solid #b9cddd;border-radius:12px;background:#fff;min-width:0}
+.pilotage-filter-box h3{margin:0;font-size:1.04rem;color:#173955}
+.pilotage-filter-hint{margin:0;font-size:.84rem;line-height:1.5;color:#465f75}
+.pilotage-quick{display:flex;flex-wrap:wrap;gap:8px}
+.pilotage-quick-button{padding:9px 14px;border:1px solid #b9cddd;border-radius:7px;background:#f3f7fa;color:#244861;font-size:.85rem;font-weight:650;cursor:pointer;margin:0;min-height:42px}
+.pilotage-quick-button[aria-pressed=true]{background:#205f91;border-color:#205f91;color:#fff}
+.pilotage-quick-button:focus-visible{outline:3px solid #87bce3;outline-offset:2px}
+.pilotage-quick-button:disabled{opacity:.5;cursor:not-allowed}
+.pilotage-shell .pilotage-filter-box .pilotage-toolbar{background:transparent;border:0;padding:0;gap:12px}
+.pilotage-shell .pilotage-toolbar .field[hidden]{display:none!important}
+.pilotage-shell .pilotage-toolbar input[type=date]{min-height:42px;width:100%;margin:0;color-scheme:light}
+.pilotage-shell .pilotage-toolbar select{min-height:42px}
+.pilotage-shell .pilotage-coverage{padding:9px 12px;background:#f5f8fb;border-color:#dbe5ef;font-size:.83rem;color:#38536c}
+.pilotage-shell .pilotage-coverage:not([open])>summary{margin:0}
+.pilotage-shell .pilotage-exports{padding:9px 0;border-bottom:1px solid #dce5ee;border-radius:0}
+.pilotage-shell .pilotage-section{background:#fff}
+.pilotage-shell .pilotage-kpi{min-height:92px}
+@media(max-width:650px){.pilotage-quick-button{flex:1 1 140px}.pilotage-shell .pilotage-filter-box{padding:12px}}
+
+/* .108 : hiérarchie visuelle du pilotage, sans données supplémentaires. */
+.pilotage-context{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:1px;background:#d8e4ed;border:1px solid #d8e4ed;border-radius:9px;overflow:hidden}
+.pilotage-context>div{background:#f5f8fb;display:grid;gap:4px;padding:10px 12px;min-width:0}
+.pilotage-context span{color:#4d657b;font-size:.74rem;font-weight:650}.pilotage-context strong{color:#173955;font-size:.88rem;overflow-wrap:anywhere}
+.pilotage-custom-active .pilotage-date-emphasis{background:#e8f2f9;border:1px solid #a7c7df;border-radius:8px;padding:8px 10px;flex:1 1 200px;min-width:0;max-width:100%}
+.pilotage-custom-active .pilotage-date-emphasis input{background:#fff;color:#17334e;border-color:#759ab7}
+.pilotage-shell .pilotage-section{border:1px solid #dce5ee;padding:16px;box-shadow:none}.pilotage-shell .pilotage-body{gap:12px}
+.pilotage-shell .pilotage-kpi{border-top:0;border-left:3px solid #5486b0;background:#f7fafc;min-height:86px}.pilotage-shell .pilotage-kpi strong{font-size:clamp(1.25rem,2.1vw,1.8rem);overflow-wrap:anywhere}
+.pilotage-shell .pilotage-kpi:first-child{border-left-color:#205f91}.pilotage-card-title{cursor:pointer;color:#193b65;font-size:.9rem;font-weight:650;line-height:1.5}.pilotage-card[open]>.pilotage-card-title{margin-bottom:10px}.pilotage-detail-count{font-weight:400;font-size:.72rem;color:#526b80;margin-left:8px}
+.pilotage-trend{display:grid;gap:12px;padding:14px;border:1px solid #dce5ee;border-radius:9px;background:#f6f9fc;min-width:0}.pilotage-trend h4{margin:0;color:#173955;font-size:.94rem}.pilotage-trend .field{display:grid;gap:5px;font-size:.8rem;margin:0;max-width:100%}.pilotage-trend select{width:100%;margin:0;color:#173955;background:#fff}.pilotage-trend-chart{display:grid;gap:10px;min-width:0}.pilotage-trend-row{display:grid;grid-template-columns:48px minmax(0,1fr) minmax(75px,auto);align-items:center;gap:10px;min-width:0}.pilotage-trend-year,.pilotage-trend-value{font-size:.8rem;color:#244861;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.pilotage-trend-value{text-align:right}.pilotage-trend-track{height:13px;border-radius:3px;background:#e1eaf2;overflow:hidden}.pilotage-trend-bar{height:100%;background:#286c9c;border-radius:3px}.pilotage-trend-gap{background:transparent;border:1px dashed #b6c4d2}.pilotage-comparison-details{border:1px solid #dce5ee;border-radius:8px;padding:10px;min-width:0}.pilotage-comparison-details summary{cursor:pointer;font-size:.86rem;font-weight:650;color:#244861}.pilotage-comparison-details[open] summary{margin-bottom:10px}
+@media(max-width:650px){.pilotage-shell .pilotage-section{padding:10px}.pilotage-context{grid-template-columns:1fr}.pilotage-trend-row{grid-template-columns:40px minmax(0,1fr) minmax(60px,1fr);gap:6px}.pilotage-shell .pilotage-kpi strong{font-size:1.3rem}.pilotage-custom-active .pilotage-date-emphasis{flex:1 1 100%}}
