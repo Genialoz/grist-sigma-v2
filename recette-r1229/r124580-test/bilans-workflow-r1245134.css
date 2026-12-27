@@ -1,0 +1,36 @@
+/* SIGMA V2 R12.45.134 TEST — workflow bilans historiques */
+.sigma-bilan-workflow{margin:18px 0;padding:16px;border:1px solid var(--grist-theme-border,#d8dee8);border-radius:12px;background:var(--grist-theme-panel,#fff);color:var(--grist-theme-text,#18212f);font:inherit}
+.sigma-bilan-workflow__head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.sigma-bilan-workflow__head strong{font-size:16px}
+.sigma-bilan-workflow__version{font-size:11px;padding:3px 8px;border-radius:20px;background:#edf2f7;color:#344054}
+.sigma-bilan-workflow__description,.sigma-bilan-workflow__muted{color:var(--grist-theme-secondary-text,#667085);font-size:12px;line-height:1.5}
+.sigma-bilan-workflow__message{margin:10px 0;padding:10px 12px;border-radius:8px;font-size:13px;line-height:1.45}
+.sigma-bilan-workflow__message--info{background:#eef5ff;color:#194b82}
+.sigma-bilan-workflow__message--warning{background:#fff7e6;color:#805400}
+.sigma-bilan-workflow__message--error{background:#fff0f0;color:#9b1c1c}
+.sigma-bilan-workflow__message--success{background:#edf9f0;color:#176b35}
+.sigma-bilan-workflow__section{margin-top:16px;padding-top:12px;border-top:1px solid var(--grist-theme-border,#e5e7eb)}
+.sigma-bilan-workflow__section h4{margin:0 0 10px;font-size:14px}
+.sigma-bilan-workflow__field{display:flex;flex-direction:column;gap:5px;margin:10px 0;font-size:12px;font-weight:600}
+.sigma-bilan-workflow__field input,.sigma-bilan-workflow__field select,.sigma-bilan-workflow__field textarea{font:inherit;font-weight:400;padding:8px 10px;border:1px solid var(--grist-theme-input-border,#cbd5e1);border-radius:7px;background:var(--grist-theme-input-bg,#fff);color:var(--grist-theme-text,#18212f);max-width:100%}
+.sigma-bilan-workflow__button{margin:5px 7px 5px 0;padding:8px 12px;border:1px solid #1d5e9d;border-radius:7px;background:#1d5e9d;color:white;font:inherit;font-size:12px;cursor:pointer}
+.sigma-bilan-workflow__button.secondary{background:transparent;color:var(--grist-theme-text,#18212f);border-color:var(--grist-theme-border,#cbd5e1)}
+.sigma-bilan-workflow__button:disabled{opacity:.45;cursor:not-allowed}
+.sigma-bilan-workflow__card{margin:10px 0;padding:12px;border:1px solid var(--grist-theme-border,#d8dee8);border-radius:9px;background:var(--grist-theme-panel,#fff)}
+.sigma-bilan-workflow__cardhead{font-weight:700;font-size:13px;margin-bottom:6px;overflow-wrap:anywhere}
+.sigma-bilan-workflow__anomalies{margin:8px 0;padding-left:20px;color:#9b1c1c;font-size:12px;line-height:1.5}
+.sigma-bilan-workflow__success{color:#176b35;font-size:12px}
+.sigma-bilan-workflow__warning{color:#805400;font-size:12px}
+.sigma-bilan-workflow__table{width:100%;border-collapse:collapse;font-size:12px;margin:8px 0}
+.sigma-bilan-workflow__table th,.sigma-bilan-workflow__table td{padding:7px 8px;border-bottom:1px solid var(--grist-theme-border,#e5e7eb);text-align:left;vertical-align:top}
+.sigma-bilan-workflow__table th{font-weight:700}
+.sigma-bilan-workflow__provenance{margin:8px 0;font-size:12px}
+.sigma-bilan-workflow__hash{font:10px/1.5 ui-monospace,Consolas,monospace;overflow-wrap:anywhere;margin:5px 0}
+@media(prefers-color-scheme:dark){
+ .sigma-bilan-workflow__version{background:#263548;color:#dbeafe}
+ .sigma-bilan-workflow__message--info{background:#152c43;color:#c5e0ff}
+ .sigma-bilan-workflow__message--warning{background:#3a2d13;color:#ffe4a3}
+ .sigma-bilan-workflow__message--error{background:#3a1c20;color:#ffc9cf}
+ .sigma-bilan-workflow__message--success{background:#163321;color:#b9f1c8}
+ .sigma-bilan-workflow__button{background:#275f91;border-color:#5285b4}
+}
