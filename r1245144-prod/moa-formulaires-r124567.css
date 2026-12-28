@@ -1,0 +1,11 @@
+/* Compléments isolés au widget métier R12.45.67 */
+.moa-picker {display:flex;flex-wrap:wrap;gap:.45rem;align-items:center;padding:.65rem;border:1px solid #8794a2;border-radius:6px;max-width:100%;}
+.moa-picker[hidden] {display:none!important;}
+.moa-picker-header {display:flex;width:100%;gap:.35rem;}
+.moa-calendar {display:grid;grid-template-columns:repeat(7,minmax(1.7rem,1fr));gap:.15rem;width:100%;text-align:center;}
+.moa-calendar button {min-width:0;padding:.3rem .1rem;border:1px solid #8794a2;border-radius:4px;background:transparent;color:inherit;cursor:pointer;}
+.moa-calendar button[aria-pressed=true] {outline:2px solid #2563eb;outline-offset:-2px;font-weight:bold;}
+.moa-calendar button:focus-visible {outline:2px solid #2563eb;}
+#page-subtitle:empty {display:none;}
+.moa-picker-field {display:flex;flex-direction:column;gap:.35rem;min-width:0;align-items:stretch;}
+.moa-picker-field>.btn {align-self:flex-start;}
