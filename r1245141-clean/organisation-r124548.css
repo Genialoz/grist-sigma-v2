@@ -1,0 +1,5 @@
+/* R12.45.48 TEST */
+.org-summary-scroll{overflow:auto;margin-top:1rem}.org-summary-scroll table{border-collapse:collapse;width:100%;min-width:720px}.org-summary-scroll caption{text-align:left;padding:.75rem 0}.org-summary-scroll th,.org-summary-scroll td{padding:.65rem;border-bottom:1px solid #b6cce0;text-align:left;vertical-align:top;overflow-wrap:anywhere}.org-summary-scroll th{background:#e7f1fa;color:#24547b}#synthese-year{margin:.8rem 0;padding:.5rem;font:inherit}
+@media(prefers-color-scheme:dark){:root{color-scheme:light}}
+
+.org-summary-filters{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0}.org-summary-filters label{display:flex;flex-direction:column;gap:6px;min-width:0;max-width:100%;font-weight:600}.org-summary-filters input,.org-summary-filters select{padding:9px;border:1px solid #bbcbdc;border-radius:8px;font:inherit;color:#243650;background:#fff;max-width:100%}#synthese-year{margin:0}.org-summary-scroll th[scope=row]{background:transparent;color:inherit}.org-summary-scroll details{margin-top:8px}.org-summary-scroll summary{cursor:pointer}.org-summary-scroll ul{padding-inline-start:20px}.org-summary-scroll{max-width:100%}

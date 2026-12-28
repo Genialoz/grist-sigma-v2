@@ -1,0 +1,17 @@
+/* SIGMA R12.45.137 TEST — information et suspension conservatoire ; aucune création ni validation de politique. */
+(function(root){'use strict';
+const TABLE='SIGMA_V2_STATS_PARAM';
+const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;};
+function latest(rows){if(!Array.isArray(rows)||rows.some(r=>!Number.isSafeInteger(r.id)||r.id<=0)||new Set(rows.map(r=>r.id)).size!==rows.length)throw Error('Journal non vérifiable.');return [...rows].sort((a,b)=>b.id-a.id)[0]||null;}
+function stamp(p){return JSON.stringify(p?[p.id,p.Actif,p.Seuil,p.Auteur_Email,p.Date_Action,p.Attestation_TEST_JSON,p.Diffusion_Test_Valide_ACL,p.Politique_Test_SHA256]:null);}
+function mount(host,ctx){let busy=false;const alive=()=>host.isConnected&&ctx.allowed();
+const heading=()=>el('h2','Confidentialité et couverture — R12.45.137 TEST');
+async function load(){host.replaceChildren(heading(),el('p','Actualisation…','hint'));try{const p=latest(ctx.rows(await ctx.api.fetchTable(TABLE)));if(alive())render(p);}catch{if(alive())host.replaceChildren(heading(),el('p','Pilotage suspendu : journal de politique indisponible. Aucun chiffre courant ni export. Actualisez ou contactez le responsable habilité.','hint'));}}
+function render(p){host.replaceChildren(heading(),el('p','Aucune création ou activation de politique dans cette interface. Les paramètres réels, leurs attestations et les responsabilités de validation/diffusion doivent être arrêtés par la MOA et le DPO. Le modèle reste non déployable.','hint'));
+const enabled=p?.Diffusion_Test_Valide_ACL===true;
+let label=!p?'Pilotage suspendu : aucune politique enregistrée. Ce n’est pas un zéro observé.':p.Actif===false?'Pilotage suspendu : dernière politique inactive ; aucun retour automatique à une politique antérieure.':enabled?'Politique fictive TEST n° '+p.id+' · attestations enregistrées · protection active.':'Pilotage suspendu : dernière politique incomplète ou non admissible en TEST.';
+host.append(el('p',label,'hint'),el('p','Sans politique admissible et couverture attestée, aucun chiffre courant ni export. Les bilans antérieurement arrêtés restent consultables selon leurs droits. Owner est un compte technique ; l’habilitation initiale AN et l’autorité de validation réelle sont distinctes. La recette d’amorçage fictive est réservée au bac privé.','hint'));
+if(!p||p.Actif!==true)return;
+const b=el('button','Suspendre le pilotage courant','btn btn-light');b.type='button';const msg=el('p','','hint');msg.setAttribute('role','status');host.append(b,msg);
+b.onclick=async()=>{if(busy||!alive()||!confirm('Suspendre les restitutions courantes ? Les bilans arrêtés sont conservés.'))return;try{busy=true;b.disabled=true;const fresh=latest(ctx.rows(await ctx.api.fetchTable(TABLE)));if(!fresh||fresh.Actif!==true||stamp(fresh)!==stamp(p)||!alive()||!Number.isInteger(fresh.Seuil)||fresh.Seuil<2||fresh.Seuil>100)throw Error('Politique modifiée ou indisponible. Actualisez.');await ctx.api.applyUserActions([['AddRecord',TABLE,null,{Actif:false,Seuil:fresh.Seuil}]]);if(alive())await ctx.reload();}catch(e){if(alive())msg.textContent='Suspension non confirmée. Actualisez avant toute nouvelle tentative. '+String(e.message||e);}finally{busy=false;b.disabled=false;}};}
+load();}root.SigmaPilotageParam=Object.freeze({mount,latest,TABLE});})(typeof window==='undefined'?globalThis:window);
